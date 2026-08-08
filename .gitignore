@@ -1,4 +1,4 @@
-﻿# Local development storage
+# Local development storage
 storage/
 storage_old/
 
@@ -28,3 +28,22 @@ build/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Large scratch/test binary files at root
+*.xlsx
+*.pdf
+*.png
+*.jpg
+*.jpeg
+
+# Model cache & weights
+models/
+*.bin
+*.safetensors
+*.gguf
+*.pt
+*.pth
+
+# Logs
+*.log
+logs/

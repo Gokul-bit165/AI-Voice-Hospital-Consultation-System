@@ -1,6 +1,14 @@
 version: '3.8'
 
+# ════════════════════════════════════════════════════════════════
+# Hospital Voice AI — Docker Compose
+# Services: PostgreSQL + Speech Engine (GPU)
+# One-command deployment: docker compose up --build
+# ════════════════════════════════════════════════════════════════
+
 services:
+
+  # ── PostgreSQL (existing — unchanged) ──────────────────────────────────────
   db:
     image: postgres:15-alpine
     container_name: hospital_voiceai_db
@@ -13,6 +21,90 @@ services:
       - "5435:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Speech Engine (GPU) ───────────────────────────────────────────────────
+  speech:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.speech
+    container_name: hospital_voiceai_speech
+    restart: unless-stopped
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+      # ── Service ──────────────────────────────────────────────
+      - SPEECH_HOST=0.0.0.0
+      - SPEECH_PORT=8001
+      - SPEECH_LOG_LEVEL=info
+
+      # ── JWT (must match main backend) ─────────────────────────
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-supersecretjwtkeyforhospitalvoiceai1234567890!}
+      - JWT_ALGORITHM=HS256
+
+      # ── ASR ───────────────────────────────────────────────────
+      - ASR_ENGINE=${ASR_ENGINE:-whisper}
+      - WHISPER_MODEL=${WHISPER_MODEL:-large-v3}
+      - WHISPER_COMPUTE_TYPE=float16
+      - WHISPER_DEVICE=cuda
+      - WHISPER_BEAM_SIZE=5
+      - WHISPER_BEAM_SIZE_HIGH=10
+
+      # ── Speaker ───────────────────────────────────────────────
+      - SPEAKER_VERIFY_ENABLED=true
+      - SPEAKER_DEVICE=cuda
+      - SPEAKER_DEFAULT_THRESHOLD=0.75
+
+      # ── Noise ─────────────────────────────────────────────────
+      - NOISE_REDUCTION_ENABLED=true
+      - DEEPFILTER_DEVICE=cpu
+
+      # ── VAD ───────────────────────────────────────────────────
+      - VAD_ENABLED=true
+      - VAD_THRESHOLD=0.5
+      - VAD_MERGE_PAUSE_MS=800
+
+      # ── Wake word ─────────────────────────────────────────────
+      - WAKE_WORD_ENABLED=true
+
+      # ── LLM ───────────────────────────────────────────────────
+      - LOCAL_LLM_ENABLED=true
+      - LLM_N_GPU_LAYERS=28
+
+      # ── CORS ──────────────────────────────────────────────────
+      - SPEECH_CORS_ORIGINS=["http://localhost:3000","http://localhost:8000","http://127.0.0.1:3000","http://127.0.0.1:8000"]
+
+    volumes:
+      - models_cache:/models          # persistent model cache (survives rebuilds)
+      - speech_data:/app/data         # SQLite DB + speaker embeddings
+    ports:
+      - "8001:8001"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/api/v1/speech/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s             # allow time for model downloads on first run
 
 volumes:
   pgdata:
+  models_cache:
+    driver: local
+  speech_data:
+    driver: local

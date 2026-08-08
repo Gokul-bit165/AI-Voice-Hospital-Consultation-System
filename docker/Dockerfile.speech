@@ -1,0 +1,102 @@
+# ════════════════════════════════════════════════════════════════
+# Dockerfile.speech — GPU-enabled speech microservice
+# Base: CUDA 12.1 + cuDNN 8 on Ubuntu 22.04
+# Target: RTX 3060 12GB / any Ampere GPU
+# ════════════════════════════════════════════════════════════════
+FROM nvidia/cuda:12.1.0-cudnn8-runtime-ubuntu22.04
+
+LABEL maintainer="Hospital Voice AI" \
+      description="Local GPU speech engine: VAD + DeepFilterNet + Whisper + LLM"
+
+# ── System dependencies ───────────────────────────────────────────────────────
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 \
+    python3.11-dev \
+    python3.11-venv \
+    python3-pip \
+    build-essential \
+    cmake \
+    git \
+    curl \
+    wget \
+    ffmpeg \
+    libsndfile1 \
+    libsndfile1-dev \
+    libgomp1 \
+    libsox-dev \
+    sox \
+    portaudio19-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Python setup ──────────────────────────────────────────────────────────────
+RUN ln -sf /usr/bin/python3.11 /usr/bin/python3 && \
+    ln -sf /usr/bin/python3.11 /usr/bin/python && \
+    python3 -m pip install --upgrade pip setuptools wheel
+
+WORKDIR /app
+
+# ── Install PyTorch with CUDA 12.1 FIRST (largest dep, cached separately) ────
+RUN pip install --no-cache-dir \
+    torch==2.3.0+cu121 \
+    torchaudio==2.3.0+cu121 \
+    --extra-index-url https://download.pytorch.org/whl/cu121
+
+# ── Install llama-cpp-python with CUDA support ────────────────────────────────
+ENV CMAKE_ARGS="-DLLAMA_CUDA=on"
+ENV FORCE_CMAKE=1
+RUN pip install --no-cache-dir llama-cpp-python==0.2.75 --no-binary llama-cpp-python
+
+# ── Install remaining speech requirements ─────────────────────────────────────
+COPY docker/requirements.speech.txt /tmp/requirements.speech.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.speech.txt
+
+# ── Copy application source ───────────────────────────────────────────────────
+COPY backend/ /app/backend/
+COPY config/ /app/config/
+
+# ── Create data directories ───────────────────────────────────────────────────
+RUN mkdir -p /app/data /app/data/embeddings /models/whisper /models/speaker \
+             /models/deepfilter /models/pyannote /models/llm
+
+# ── Copy medicines database ───────────────────────────────────────────────────
+COPY backend/app/medicines.json /app/data/medicines.json
+
+# ── Environment defaults (overridden by docker-compose env) ──────────────────
+ENV SPEECH_HOST=0.0.0.0
+ENV SPEECH_PORT=8001
+ENV SPEECH_LOG_LEVEL=info
+ENV MODELS_DIR=/models
+ENV WHISPER_MODEL_DIR=/models/whisper
+ENV SPEAKER_MODEL_DIR=/models/speaker
+ENV DEEPFILTER_MODEL_DIR=/models/deepfilter
+ENV PYANNOTE_MODEL_DIR=/models/pyannote
+ENV LLM_MODEL_PATH=/models/llm/qwen2.5-3b-instruct.Q4_K_M.gguf
+ENV SPEECH_DB_PATH=/app/data/speech.db
+ENV SPEAKER_EMBEDDINGS_DIR=/app/data/embeddings
+ENV MEDICINE_JSON_PATH=/app/data/medicines.json
+ENV WHISPER_MODEL=large-v3
+ENV WHISPER_COMPUTE_TYPE=float16
+ENV WHISPER_DEVICE=cuda
+ENV SPEAKER_DEVICE=cuda
+ENV DEEPFILTER_DEVICE=cpu
+ENV NOISE_REDUCTION_ENABLED=true
+ENV SPEAKER_VERIFY_ENABLED=true
+ENV LOCAL_LLM_ENABLED=true
+ENV VAD_ENABLED=true
+ENV WAKE_WORD_ENABLED=true
+ENV GPU_WARMUP_ENABLED=true
+
+# ── Health check ──────────────────────────────────────────────────────────────
+HEALTHCHECK --interval=30s --timeout=10s --retries=5 --start-period=120s \
+    CMD curl -f http://localhost:8001/api/v1/speech/health || exit 1
+
+# ── Run ───────────────────────────────────────────────────────────────────────
+EXPOSE 8001
+CMD ["python", "-m", "uvicorn", "backend.speech_main:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8001", \
+     "--log-level", "info", \
+     "--loop", "uvloop", \
+     "--ws-ping-interval", "30", \
+     "--ws-ping-timeout", "60"]

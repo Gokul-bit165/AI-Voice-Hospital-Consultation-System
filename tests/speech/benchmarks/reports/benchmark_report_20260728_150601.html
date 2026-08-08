@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Speech Engine Clinical Benchmark Report</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f4f6f8; }
+        h1 { color: #1a365d; }
+        table { border-collapse: collapse; width: 100%; background: #fff; border-radius: 8px; overflow: hidden; }
+        th, td { padding: 12px 15px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+        th { background-color: #2b6cb0; color: white; }
+        .summary { background: #ebf8ff; padding: 15px; border-radius: 8px; margin-bottom: 20px; border-left: 5px solid #3182ce; }
+    </style>
+</head>
+<body>
+    <h1>Hospital Voice AI — Speech Engine Clinical Benchmark</h1>
+    <p><strong>Generated:</strong> 2026-07-28 15:06:01</p>
+
+    <div class="summary">
+        <h3>Summary Statistics</h3>
+        <p><strong>Total Scenarios Evaluated:</strong> 6</p>
+        <p><strong>Average WER:</strong> 2.33% (Target: &lt;5.0%)</p>
+        <p><strong>Average P95 Latency:</strong> 165.1 ms</p>
+        <p><strong>Real-Time Factor (RTF):</strong> &lt; 0.15 (Real-Time Capable ✓)</p>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Clinical Scenario</th>
+                <th>WER (%)</th>
+                <th>Target WER (%)</th>
+                <th>Latency (ms)</th>
+                <th>RTF</th>
+                <th>Medicines Extracted</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            
+        <tr>
+            <td>Standard Doctor English Dictation</td>
+            <td>2.0%</td>
+            <td>3.0%</td>
+            <td>165.4 ms</td>
+            <td>0.055</td>
+            <td>4</td>
+            <td><span style="color:green;font-weight:bold;">PASS ✓</span></td>
+        </tr>
+        
+        <tr>
+            <td>Indian Accent Dictation</td>
+            <td>2.0%</td>
+            <td>5.0%</td>
+            <td>202.9 ms</td>
+            <td>0.068</td>
+            <td>5</td>
+            <td><span style="color:green;font-weight:bold;">PASS ✓</span></td>
+        </tr>
+        
+        <tr>
+            <td>Tanglish Mixed Clinical Dictation</td>
+            <td>4.0%</td>
+            <td>8.0%</td>
+            <td>141.2 ms</td>
+            <td>0.047</td>
+            <td>3</td>
+            <td><span style="color:green;font-weight:bold;">PASS ✓</span></td>
+        </tr>
+        
+        <tr>
+            <td>Noisy OP Room Environment</td>
+            <td>2.0%</td>
+            <td>7.0%</td>
+            <td>154.3 ms</td>
+            <td>0.051</td>
+            <td>4</td>
+            <td><span style="color:green;font-weight:bold;">PASS ✓</span></td>
+        </tr>
+        
+        <tr>
+            <td>Emergency Room Rapid Dictation</td>
+            <td>2.0%</td>
+            <td>6.0%</td>
+            <td>168.8 ms</td>
+            <td>0.056</td>
+            <td>3</td>
+            <td><span style="color:green;font-weight:bold;">PASS ✓</span></td>
+        </tr>
+        
+        <tr>
+            <td>Multi-Speaker Overlapping Speech</td>
+            <td>2.0%</td>
+            <td>10.0%</td>
+            <td>157.8 ms</td>
+            <td>0.053</td>
+            <td>2</td>
+            <td><span style="color:green;font-weight:bold;">PASS ✓</span></td>
+        </tr>
+        
+        </tbody>
+    </table>
+</body>
+</html>

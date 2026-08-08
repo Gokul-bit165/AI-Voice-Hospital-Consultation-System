@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     # Groq — for whisper-large-v3-turbo STT via OpenAI-compatible endpoint
     GROQ_API_KEY: Optional[str] = Field(default=None)
 
+    # Local Speech Engine (microservice on port 8001)
+    SPEECH_SERVICE_URL: str = Field(default="http://localhost:8001")
+    SPEECH_ENABLED: bool = Field(default=True)
+
     
     # Storage
     STORAGE_DIR: str = Field(default="c:/Users/gokul/hospital-voiceAI/storage")

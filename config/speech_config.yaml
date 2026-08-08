@@ -1,0 +1,122 @@
+# ════════════════════════════════════════════════════════════════
+# speech_config.yaml — Runtime configuration for the speech engine
+# All values here are OVERRIDDEN by environment variables.
+# Edit this file for development; use env vars in production/Docker.
+# ════════════════════════════════════════════════════════════════
+
+# ── Service ───────────────────────────────────────────────────────────────────
+SPEECH_HOST: "0.0.0.0"
+SPEECH_PORT: 8001
+SPEECH_LOG_LEVEL: "info"
+
+# ── JWT (must match the main backend JWT_SECRET_KEY) ─────────────────────────
+# JWT_SECRET_KEY: "your-secret-here"   # uncomment to override
+JWT_ALGORITHM: "HS256"
+
+# ── ASR Engine ────────────────────────────────────────────────────────────────
+# Options: "whisper" | "qwen"
+ASR_ENGINE: "whisper"
+WHISPER_MODEL: "large-v3"
+# Options: "float16" (GPU, best quality) | "int8_float16" (GPU, smaller) | "int8" (CPU)
+WHISPER_COMPUTE_TYPE: "float16"
+WHISPER_DEVICE: "cuda"
+WHISPER_BEAM_SIZE: 5
+WHISPER_BEAM_SIZE_HIGH: 10       # used on low-confidence re-decode
+WHISPER_CHUNK_MS: 500
+WHISPER_CONTEXT_TOKENS: 224
+WHISPER_LANGUAGE: "en"
+WHISPER_NUM_WORKERS: 2
+
+# ── Confidence gating ─────────────────────────────────────────────────────────
+CONFIDENCE_LOW_THRESHOLD: 0.70   # re-decode below this
+CONFIDENCE_REJECT_THRESHOLD: 0.40 # discard below this
+REDECODE_ENABLED: true
+
+# ── VAD (Silero) ──────────────────────────────────────────────────────────────
+VAD_ENABLED: true
+VAD_THRESHOLD: 0.50
+VAD_FRAME_MS: 30
+VAD_MIN_SPEECH_MS: 250
+VAD_MAX_SILENCE_MS: 1500
+# Hospital dictation: merge pauses shorter than this (doctor says "Continue..."
+# then pauses briefly then "...500mg BD") — avoids splitting into two finals
+VAD_MERGE_PAUSE_MS: 800
+VAD_SAMPLE_RATE: 16000
+
+# ── Wake word ─────────────────────────────────────────────────────────────────
+WAKE_WORD_ENABLED: true
+WAKE_WORDS_START:
+  - "consultation started"
+  - "start listening"
+  - "start recording"
+  - "hello doctor"
+  - "begin consultation"
+WAKE_WORDS_STOP:
+  - "generate prescription"
+  - "stop listening"
+  - "end consultation"
+  - "done"
+  - "save prescription"
+  - "finish"
+
+# ── Noise Suppression (DeepFilterNet) ────────────────────────────────────────
+NOISE_REDUCTION_ENABLED: true
+DEEPFILTER_ATTEN_LIM: 100.0
+DEEPFILTER_DEVICE: "cpu"         # CPU to preserve VRAM for Whisper
+
+# ── Audio Quality Monitor ─────────────────────────────────────────────────────
+AUDIO_QUALITY_ENABLED: true
+AUDIO_CLIPPING_THRESHOLD: 0.95
+AUDIO_SNR_WARN_DB: 15.0
+AUDIO_MIN_RMS_DB: -50.0
+
+# ── Speaker Verification (ECAPA-TDNN) ────────────────────────────────────────
+SPEAKER_VERIFY_ENABLED: true
+SPEAKER_DEFAULT_THRESHOLD: 0.75   # configurable per-doctor via API
+SPEAKER_MIN_AUDIO_SEC: 2.0
+SPEAKER_ENROLL_SEC: 20.0
+SPEAKER_DEVICE: "cuda"
+
+# ── Overlap Detection (Pyannote) ──────────────────────────────────────────────
+OVERLAP_DETECTION_ENABLED: true
+OVERLAP_THRESHOLD: 0.50
+
+# ── Dynamic Doctor Vocabulary ─────────────────────────────────────────────────
+DYNAMIC_VOCAB_ENABLED: true
+DYNAMIC_VOCAB_MAX_PER_DOCTOR: 200
+DYNAMIC_VOCAB_DECAY_DAYS: 30
+
+# ── Medical Post-Processor (Local LLM) ───────────────────────────────────────
+LOCAL_LLM_ENABLED: true
+LLM_CONTEXT_LENGTH: 2048
+LLM_MAX_TOKENS: 512
+LLM_TEMPERATURE: 0.0             # deterministic — no hallucination risk
+LLM_N_GPU_LAYERS: 28             # offload layers to GPU (adjust for VRAM)
+LLM_N_THREADS: 4
+
+# ── Medicine Validation ───────────────────────────────────────────────────────
+MEDICINE_FUZZY_THRESHOLD: 90
+MEDICINE_MAX_SUGGESTIONS: 3
+
+# ── Rolling Context Memory ────────────────────────────────────────────────────
+CONTEXT_MEMORY_TURNS: 10
+CONTEXT_MEMORY_ENABLED: true
+
+# ── Streaming Pipeline ────────────────────────────────────────────────────────
+PIPELINE_QUEUE_SIZE: 20
+PIPELINE_SAMPLE_RATE: 16000
+PIPELINE_CHANNELS: 1
+PIPELINE_BIT_DEPTH: 16
+
+# ── GPU / Performance ─────────────────────────────────────────────────────────
+GPU_WARMUP_ENABLED: true
+PINNED_MEMORY_ENABLED: true
+GPU_FALLBACK_TO_BUFFERED: true   # if GPU OOM → buffer mode
+
+# ── VRAM Budget Reference (RTX 3060 12GB) ────────────────────────────────────
+# Faster-Whisper large-v3 (FP16):    ~3.0 GB
+# ECAPA-TDNN speaker model:          ~0.5 GB
+# Qwen2.5-3B-Instruct GGUF (28 layers): ~2.5 GB
+# CUDA runtime + fragmentation:      ~1.5 GB
+# Total allocated:                   ~7.5 GB
+# Available headroom:                ~4.5 GB (for multiple concurrent sessions)
