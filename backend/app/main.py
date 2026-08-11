@@ -4,11 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.core.config import settings
 from backend.app.core.api_keys import load_api_keys
 
-# ── Core product routers (voice-to-prescription) ──────────────────────────────
-from backend.app.api.v1.endpoints import auth, patients, visits, prescriptions, voice_command, admin
-
-# ── Phase 2 routers (OCR, RAG, agent) — disabled for MVP ─────────────────────
-# from backend.app.api.v1.endpoints import records, rag, register
+# ── Product routers ──────────────────────────────────────────────────────────────
+from backend.app.api.v1.endpoints import auth, patients, visits, prescriptions, voice_command, admin, records, rag, register
 
 # ── GPU Speech Engine — disabled for MVP (Phase 2) ───────────────────────────
 # Uncomment to enable: requires NVIDIA GPU + nvidia-container-toolkit
@@ -52,6 +49,9 @@ app.include_router(visits.router,        prefix=f"{settings.API_V1_STR}",       
 app.include_router(prescriptions.router, prefix=f"{settings.API_V1_STR}",               tags=["prescriptions"])
 app.include_router(voice_command.router, prefix=f"{settings.API_V1_STR}/voice",         tags=["voice"])
 app.include_router(admin.router,         prefix=f"{settings.API_V1_STR}/admin",         tags=["admin"])
+app.include_router(rag.router,           prefix=f"{settings.API_V1_STR}",               tags=["rag"])
+app.include_router(records.router,       prefix=f"{settings.API_V1_STR}",               tags=["records"])
+app.include_router(register.router,      prefix=f"{settings.API_V1_STR}",               tags=["register"])
 
 
 @app.get("/")
