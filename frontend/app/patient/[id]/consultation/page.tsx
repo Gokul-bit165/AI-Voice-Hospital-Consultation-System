@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useEffect, useRef, useCallback, use } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -496,7 +496,12 @@ export default function ConsultationPage({
         };
         
         recognition.onerror = (e: any) => {
-          console.error("Speech recognition error:", e);
+          if (e.error === 'network' || e.error === 'no-speech' || e.error === 'aborted') {
+            console.warn(`Browser SpeechRecognition notice (${e.error}). Relying on Local Whisper STT backend.`);
+            try { recognition.stop(); } catch (_) {}
+          } else {
+            console.error("Speech recognition error:", e);
+          }
         };
         
         recognition.start();
