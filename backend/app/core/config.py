@@ -22,10 +22,15 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default="postgresql+asyncpg://postgres:postgres@localhost:5435/hospital_voiceai")
 
     # ── LLM / AI Keys ─────────────────────────────────────────────────────────
-    LLM_PROVIDER: str = Field(default="gemini")       # 'gemini' or 'openai'
+    LLM_PROVIDER: str = Field(default="local")       # 'local', 'ollama', 'gemini', or 'openai'
+    USE_LOCAL_LLM: bool = Field(default=True)
+    LOCAL_LLM_URL: str = Field(default="http://127.0.0.1:11434/v1")  # Ollama / LM Studio OpenAI-compatible endpoint
+    LOCAL_LLM_MODEL: str = Field(default="qwen2.5:3b")
+    USE_LOCAL_WHISPER: bool = Field(default=True)
+    LOCAL_SPEECH_URL: str = Field(default="http://127.0.0.1:8001")    # Local Speech Engine
     OPENAI_API_KEY: Optional[str] = Field(default=None)
     GEMINI_API_KEY: Optional[str] = Field(default=None)
-    GROQ_API_KEY: Optional[str] = Field(default=None)  # Whisper STT (fast, recommended)
+    GROQ_API_KEY: Optional[str] = Field(default=None)  # Whisper STT (fallback)
 
     # ── Storage ───────────────────────────────────────────────────────────────
     # Use relative path so it works on any machine / Docker volume

@@ -102,7 +102,38 @@ class VoiceService:
         if len(prompt_str) > 850:
             prompt_str = prompt_str[:850].rsplit(',', 1)[0]
 
-        # ── Method 1: Groq whisper-large-v3 ─────────────────────────────
+        # ── Method 1: Local Speech Engine (Local Whisper GPU/CPU) ─────────────
+        if settings.USE_LOCAL_WHISPER:
+            try:
+                import urllib.request
+                import json as json_lib
+                
+                url = f"{settings.LOCAL_SPEECH_URL.rstrip('/')}/api/v1/speech/transcribe"
+                boundary = "----WebKitFormBoundary7MA4YWxkTrZu0gW"
+                
+                body = (
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="file"; filename="dictation.{file_format}"\r\n'
+                    f"Content-Type: audio/{file_format}\r\n\r\n"
+                ).encode("utf-8") + audio_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                    method="POST"
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    data = json_lib.loads(resp.read().decode("utf-8"))
+                    raw_result = data.get("transcript", "").strip()
+                    if raw_result:
+                        _, corrected_tx = correct_medicine_names(raw_result)
+                        print(f"Local Whisper transcription successful: {corrected_tx[:80]}…")
+                        return corrected_tx
+            except Exception as e:
+                print(f"Local Whisper service ({settings.LOCAL_SPEECH_URL}) notice: {e}. Trying fallback STT...")
+
+        # ── Method 2: Groq whisper-large-v3 ─────────────────────────────
         groq_keys = api_key_manager.get_active_key_values("groq")
         if not groq_keys and settings.GROQ_API_KEY:
             groq_keys = [settings.GROQ_API_KEY]

@@ -20,7 +20,8 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import io
+from fastapi import FastAPI, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.speech.config import speech_cfg
@@ -89,6 +90,40 @@ app.include_router(metrics_router, prefix=API_PREFIX, tags=["monitoring"])
 
 # Self-learning doctor corrections
 app.include_router(correction_router, prefix=API_PREFIX, tags=["corrections"])
+
+
+@app.post("/api/v1/speech/transcribe")
+async def transcribe_audio_rest(
+    file: UploadFile = File(...),
+):
+    """
+    REST endpoint for single-file local Whisper transcription on GPU/CPU.
+    """
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        return {"transcript": "", "confidence": 0.0, "engine": "whisper"}
+
+    try:
+        import soundfile as sf
+        audio_data, sr = sf.read(io.BytesIO(audio_bytes))
+        if len(audio_data.shape) > 1:
+            audio_data = audio_data.mean(axis=1)
+        if sr != 16000:
+            import librosa
+            audio_data = librosa.resample(audio_data, orig_sr=sr, target_sr=16000)
+        audio_np = audio_data.astype(np.float32)
+    except Exception:
+        audio_np = np.frombuffer(audio_bytes[44:] if audio_bytes[:4] == b'RIFF' else audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+
+    engine = SpeechEngine.get()
+    if engine.asr and engine.asr.is_ready:
+        res = await engine.asr.transcribe(audio_np)
+    else:
+        from backend.speech.asr.whisper_engine import WhisperEngine
+        asr = WhisperEngine()
+        res = await asr.transcribe(audio_np)
+
+    return {"transcript": res.text, "confidence": res.confidence, "engine": res.engine}
 
 
 @app.get("/")

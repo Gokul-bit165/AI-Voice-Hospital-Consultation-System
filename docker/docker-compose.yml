@@ -1,5 +1,3 @@
-version: '3.8'
-
 # ════════════════════════════════════════════════════════════════
 # Hospital Voice AI — Docker Compose
 # Services: PostgreSQL + Speech Engine (GPU)

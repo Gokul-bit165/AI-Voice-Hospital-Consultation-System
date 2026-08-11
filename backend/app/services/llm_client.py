@@ -49,26 +49,53 @@ class LLMClient:
     def generate_text(self, prompt: str, system_instruction: Optional[str] = None, response_format_json: bool = False) -> str:
         """
         Generates text using the configured LLM provider.
-        Supports dynamic API key rotation and same-model fallback.
+        Priority:
+        1. Local LLM (Ollama / LM Studio / Local OpenAI endpoint) if enabled or provider is 'local'/'ollama'
+        2. OpenAI / OpenRouter
+        3. Gemini
         """
+        # ── Method 1: Local LLM (Ollama / LM Studio) ──────────────────────────
+        if settings.USE_LOCAL_LLM or self.provider in ["local", "ollama"]:
+            try:
+                client = OpenAI(base_url=settings.LOCAL_LLM_URL, api_key="ollama")
+                messages = []
+                if system_instruction:
+                    messages.append({"role": "system", "content": system_instruction})
+                messages.append({"role": "user", "content": prompt})
+
+                kwargs = {}
+                if response_format_json:
+                    kwargs["response_format"] = {"type": "json_object"}
+
+                response = client.chat.completions.create(
+                    model=settings.LOCAL_LLM_MODEL,
+                    messages=messages,
+                    temperature=0.2,
+                    **kwargs
+                )
+                res_text = response.choices[0].message.content or ""
+                if res_text.strip():
+                    print(f"Local LLM ({settings.LOCAL_LLM_MODEL}) generated response successfully.")
+                    return res_text
+            except Exception as e:
+                print(f"Local LLM ({settings.LOCAL_LLM_URL}) notice: {e}. Falling back to cloud LLM...")
+
         from backend.app.core.api_keys import api_key_manager
 
-        if self.provider == "openai":
-            dyn_keys = api_key_manager.get_active_key_values("openai")
-            dyn_or_keys = api_key_manager.get_active_key_values("openrouter")
-            
-            keys_to_try = []
-            for k in dyn_keys:
-                keys_to_try.append((k, k.startswith("sk-or-")))
-            for k in dyn_or_keys:
-                keys_to_try.append((k, True))
-                
-            if not keys_to_try and settings.OPENAI_API_KEY:
-                keys_to_try.append((settings.OPENAI_API_KEY, settings.OPENAI_API_KEY.startswith("sk-or-")))
+        from backend.app.core.api_keys import api_key_manager
 
-            if not keys_to_try:
-                raise ValueError("No OpenAI/OpenRouter API keys configured.")
+        # Check if OpenAI/OpenRouter keys are available
+        dyn_keys = api_key_manager.get_active_key_values("openai")
+        dyn_or_keys = api_key_manager.get_active_key_values("openrouter")
+        keys_to_try = []
+        for k in dyn_keys:
+            keys_to_try.append((k, k.startswith("sk-or-")))
+        for k in dyn_or_keys:
+            keys_to_try.append((k, True))
+        if not keys_to_try and settings.OPENAI_API_KEY:
+            keys_to_try.append((settings.OPENAI_API_KEY, settings.OPENAI_API_KEY.startswith("sk-or-")))
 
+        if keys_to_try and (self.provider in ["openai", "local", "ollama"]):
             last_exc = None
             for key, is_or in keys_to_try:
                 try:
@@ -101,19 +128,16 @@ class LLMClient:
                     print(f"OpenAI key failed ({key[:10]}...): {e}")
                     api_key_manager.increment_fail_count("openai" if not is_or else "openrouter", key)
                     last_exc = e
-            raise last_exc
 
-        elif self.provider == "gemini":
-            dyn_keys = api_key_manager.get_active_key_values("gemini")
-            keys_to_try = list(dyn_keys)
-            if not keys_to_try and settings.GEMINI_API_KEY:
-                keys_to_try.append(settings.GEMINI_API_KEY)
+        # Fallback to Gemini
+        gemini_keys = api_key_manager.get_active_key_values("gemini")
+        keys_to_try_gemini = list(gemini_keys)
+        if not keys_to_try_gemini and settings.GEMINI_API_KEY:
+            keys_to_try_gemini.append(settings.GEMINI_API_KEY)
 
-            if not keys_to_try:
-                raise ValueError("No Gemini API keys configured.")
-
+        if keys_to_try_gemini:
             last_exc = None
-            for key in keys_to_try:
+            for key in keys_to_try_gemini:
                 try:
                     genai.configure(api_key=key)
                     model_name = "gemini-1.5-flash"
@@ -135,9 +159,8 @@ class LLMClient:
                     api_key_manager.increment_fail_count("gemini", key)
                     last_exc = e
             raise last_exc
-            
-        else:
-            raise ValueError(f"Unsupported LLM provider: {self.provider}")
+
+        raise ValueError("No active Local, OpenAI, OpenRouter, or Gemini LLM provider available.")
 
     def extract_structured(self, prompt: str, response_model: Type[BaseModel], system_instruction: Optional[str] = None) -> Any:
         """
@@ -165,14 +188,24 @@ class LLMClient:
         try:
             return response_model.model_validate_json(cleaned)
         except Exception as e:
-            print(f"Error parsing LLM output to Pydantic: {e}\nRaw output: {cleaned}")
-            # Try a recovery step: load with json, set defaults
+            # Try a recovery step: load with json, sanitize data types, set defaults
             try:
                 data = json.loads(cleaned)
+                if isinstance(data, dict):
+                    for field_name, field_info in response_model.model_fields.items():
+                        if field_name in data:
+                            val = data[field_name]
+                            ann = str(field_info.annotation)
+                            if "str" in ann:
+                                if val is None:
+                                    data[field_name] = ""
+                                elif isinstance(val, (dict, list)):
+                                    data[field_name] = json.dumps(val)
+                                elif not isinstance(val, str):
+                                    data[field_name] = str(val)
                 return response_model.model_validate(data)
             except Exception as e2:
-                print(f"Critical schema parsing failure: {e2}")
-                # Return empty instance
+                print(f"Critical schema parsing failure: {e2}\nRaw output: {cleaned}")
                 return response_model.model_construct()
 
 llm_client = LLMClient()

@@ -37,7 +37,7 @@ Thumbs.db
 *.jpeg
 
 # Model cache & weights
-models/
+/models/
 *.bin
 *.safetensors
 *.gguf

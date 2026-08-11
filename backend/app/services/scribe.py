@@ -5,11 +5,11 @@ from backend.app.services.llm_client import llm_client
 from backend.app.schemas.schemas import VitalsSchema
 
 class StructuredScribeOutput(BaseModel):
-    chief_complaint: str = Field(description="The primary reason the patient is seeking care.")
-    subjective: str = Field(description="Symptoms, history, patient's own statements, onset, duration.")
-    objective: str = Field(description="Physical exam findings, test results mentioned, vitals discussed.")
-    assessment: str = Field(description="Diagnoses, clinical reasoning, rule-outs. Highlight any clinical ambiguity.")
-    plan: str = Field(description="Medications, tests ordered, follow-ups, lifestyle advice.")
+    chief_complaint: Optional[str] = Field(default="", description="The primary reason the patient is seeking care.")
+    subjective: Optional[str] = Field(default="", description="Symptoms, history, patient's own statements, onset, duration.")
+    objective: Optional[str] = Field(default="", description="Physical exam findings, test results mentioned, vitals discussed.")
+    assessment: Optional[str] = Field(default="", description="Diagnoses, clinical reasoning, rule-outs. Highlight any clinical ambiguity.")
+    plan: Optional[str] = Field(default="", description="Medications, tests ordered, follow-ups, lifestyle advice.")
     vitals: VitalsSchema = Field(default_factory=VitalsSchema, description="Extracted vitals values like BP, Heart Rate, Temp, SPO2.")
     review_notes: List[str] = Field(default_factory=list, description="Clinical concerns, missing details, or ambiguous statements that the doctor should verify.")
 

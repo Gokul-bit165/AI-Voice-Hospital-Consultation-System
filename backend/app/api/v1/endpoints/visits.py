@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
+from pydantic import BaseModel
 from backend.app.core.deps import get_db_session, require_doctor, require_any_role
 from backend.app.models.models import Visit, Patient, Timeline, Conversation, Embedding, Doctor
 from backend.app.schemas.schemas import VisitResponse, VisitCreate, VisitUpdate, SOAPNotesSchema, VitalsSchema
@@ -329,7 +330,6 @@ class AllergyCheckResponse(BaseModel):
     allergy_data_present: bool
 
 
-from pydantic import BaseModel as BaseModel  # already imported above
 
 
 @router.post("/visits/{visit_id}/check-allergy", response_model=AllergyCheckResponse)

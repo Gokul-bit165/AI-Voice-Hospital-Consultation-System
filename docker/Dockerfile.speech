@@ -3,7 +3,7 @@
 # Base: CUDA 12.1 + cuDNN 8 on Ubuntu 22.04
 # Target: RTX 3060 12GB / any Ampere GPU
 # ════════════════════════════════════════════════════════════════
-FROM nvidia/cuda:12.1.0-cudnn8-runtime-ubuntu22.04
+FROM nvidia/cuda:12.1.0-cudnn8-devel-ubuntu22.04
 
 LABEL maintainer="Hospital Voice AI" \
       description="Local GPU speech engine: VAD + DeepFilterNet + Whisper + LLM"
@@ -45,7 +45,7 @@ RUN pip install --no-cache-dir \
 # ── Install llama-cpp-python with CUDA support ────────────────────────────────
 ENV CMAKE_ARGS="-DLLAMA_CUDA=on"
 ENV FORCE_CMAKE=1
-RUN pip install --no-cache-dir llama-cpp-python==0.2.75 --no-binary llama-cpp-python
+RUN pip install --no-cache-dir llama-cpp-python==0.2.75 --extra-index-url https://abetlen.github.io/llama-cpp-python/wheels/cu121 || pip install --no-cache-dir llama-cpp-python==0.2.75 --no-binary llama-cpp-python
 
 # ── Install remaining speech requirements ─────────────────────────────────────
 COPY docker/requirements.speech.txt /tmp/requirements.speech.txt
