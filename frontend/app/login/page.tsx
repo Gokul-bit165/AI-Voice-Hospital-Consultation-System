@@ -111,7 +111,31 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-8 pt-6 border-t border-[#E5E7EB] text-center">
+        {/* Test Credentials Panel */}
+        <div className="mt-6 pt-5 border-t border-[#E5E7EB]">
+          <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wider text-center mb-3">
+            🔑 Quick Fill — Test Credentials
+          </p>
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { role: "doctor" as const, label: "Doctor", color: "bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700" },
+              { role: "reception" as const, label: "Reception", color: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700" },
+              { role: "admin" as const, label: "Admin", color: "bg-purple-50 hover:bg-purple-100 border-purple-200 text-purple-700" },
+            ].map(({ role, label, color }) => (
+              <button
+                key={role}
+                type="button"
+                onClick={() => handleQuickFill(role)}
+                className={`py-2 px-1 border rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all active:scale-95 cursor-pointer ${color}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[9px] text-[#9CA3AF] text-center mt-2">Password for all: <span className="font-mono font-bold">Password123</span></p>
+        </div>
+
+        <div className="mt-5 pt-5 border-t border-[#E5E7EB] text-center">
           <p className="text-sm text-[#6B7280]">
             New doctor?{" "}
             <Link href="/signup"
