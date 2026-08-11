@@ -510,53 +510,56 @@ export default function ConsultationPage({
         console.error("Failed to start SpeechRecognition:", err);
       }
     }
-
-    // Detect mobile device to skip MediaRecorder (avoids hardware concurrency conflict)
-    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-    if (isMobile) {
-      return;
-    }
-
+    
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      
+      const types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/aac"];
+      let options: MediaRecorderOptions | undefined = undefined;
+      if (typeof MediaRecorder !== "undefined") {
+        for (const t of types) {
+          if (MediaRecorder.isTypeSupported(t)) {
+            options = { mimeType: t };
+            break;
+          }
+        }
+      }
+
+      const recorder = options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
       recorderRef.current = recorder;
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = async () => {
-        await parseDictation(new Blob(chunksRef.current, { type: "audio/webm" }));
+        const audioBlob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        await parseDictation(audioBlob);
         stream.getTracks().forEach((t) => t.stop());
       };
-      recorder.start();
-    } catch {
-      alert("Microphone access required.");
+      recorder.start(500);
+      setDictating(true);
+    } catch (err: any) {
+      console.error("Microphone recording error:", err);
+      alert("Microphone access required for consultation recording.");
       setDictating(false);
       setDictationStatus("");
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        try { recognitionRef.current.stop(); } catch (_) {}
       }
     }
   };
 
   const stopDictation = () => {
-    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-    
     if (recognitionRef.current) {
-      recognitionRef.current.stop();
+      try { recognitionRef.current.stop(); } catch (_) {}
     }
 
-    if (isMobile) {
-      setDictating(false);
-      setDictationStatus("ΓÜÖ AI parsing...");
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    } else if (finalTranscriptRef.current.trim()) {
       parseDictationText(finalTranscriptRef.current);
-    } else {
-      if (recorderRef.current && dictating) {
-        recorderRef.current.stop();
-      }
-      setDictating(false);
-      setDictationStatus("ΓÜÖ AI parsing...");
     }
+    setDictating(false);
+    setDictationStatus("Parsing audio with Local Whisper...");
   };
 
   const parseDictationText = async (text: string) => {
