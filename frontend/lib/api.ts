@@ -192,7 +192,7 @@ async function fetchWithAuth(url: string, options: RequestInit = {}): Promise<an
 }
 
 export const api = {
-  // Auth
+  // ── Auth ──────────────────────────────────────────────────────────────────
   async login(email: string, password: string): Promise<TokenResponse> {
     const res = await fetch(`${API_BASE_URL}/auth/login`, {
       method: "POST",
@@ -210,6 +210,28 @@ export const api = {
       localStorage.setItem("role", data.role);
     }
     return data;
+  },
+
+  async registerDoctor(data: {
+    full_name: string; email: string; password: string;
+    specialization: string; license_number: string; phone: string;
+  }): Promise<TokenResponse> {
+    const res = await fetch(`${API_BASE_URL}/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: "Registration failed" }));
+      throw new Error(err.detail || "Registration failed");
+    }
+    const token: TokenResponse = await res.json();
+    if (typeof window !== "undefined") {
+      localStorage.setItem("access_token", token.access_token);
+      localStorage.setItem("refresh_token", token.refresh_token);
+      localStorage.setItem("role", token.role);
+    }
+    return token;
   },
 
   async getMe(): Promise<UserResponse> {

@@ -1,355 +1,408 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import DashboardLayout from "@/components/DashboardLayout";
-import { Search, User, Clipboard, Play, CheckCircle2, History, ChevronRight, Loader2, Users, Clock, Sparkles, ClipboardList, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { api, PatientCreate } from "@/lib/api";
+import {
+  Search, User, Play, Loader2, Plus, X, Mic, Stethoscope,
+  Calendar, Phone, Droplets, AlertTriangle, ChevronRight,
+  LogOut, RefreshCw
+} from "lucide-react";
 
-export default function DoctorDashboard() {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
-  
-  const queryClient = useQueryClient();
+/* ─────────────────────────────────────────────────────────────────────────────
+   ADD PATIENT MODAL
+──────────────────────────────────────────────────────────────────────────────*/
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
-  const handleDeletePatient = async (id: string) => {
-    if (confirm("Are you sure you want to permanently delete this patient record and all their consultation files? This action cannot be undone.")) {
-      try {
-        await api.deletePatient(id);
-        alert("Patient record deleted successfully.");
-        setSelectedPatientId(null);
-        queryClient.invalidateQueries({ queryKey: ["patients"] });
-      } catch (err: any) {
-        alert("Failed to delete patient: " + err.message);
-      }
+function AddPatientModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const [form, setForm] = useState<PatientCreate>({
+    full_name: "", date_of_birth: "", gender: "Male", phone: "",
+    address: null, emergency_contact_name: null, emergency_contact_phone: null,
+    blood_group: null, allergies: [],
+  });
+  const [allergyInput, setAllergyInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const set = (field: keyof PatientCreate, val: any) => setForm((f) => ({ ...f, [field]: val }));
+
+  const addAllergy = () => {
+    const a = allergyInput.trim();
+    if (a && !form.allergies.includes(a)) {
+      set("allergies", [...form.allergies, a]);
+      setAllergyInput("");
     }
   };
-  
-  // Custom shake state
-  const [shouldShake, setShouldShake] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      await api.createPatient(form);
+      onCreated();
+      onClose();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl
+                      max-h-[90vh] overflow-y-auto">
+        {/* Header */}
+        <div className="flex items-center justify-between p-5 border-b border-slate-800 sticky top-0 bg-slate-900 z-10">
+          <div className="flex items-center gap-2">
+            <User className="h-5 w-5 text-blue-400" />
+            <h2 className="font-bold text-white">New Patient</h2>
+          </div>
+          <button onClick={onClose}
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          {error && (
+            <div className="bg-red-950/50 border border-red-800 text-red-400 text-xs px-3 py-2.5 rounded-xl">
+              {error}
+            </div>
+          )}
+
+          {/* Full name */}
+          <div>
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Full Name *</label>
+            <input required value={form.full_name} onChange={(e) => set("full_name", e.target.value)}
+              placeholder="Patient full name"
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white
+                         placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            {/* DOB */}
+            <div>
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Date of Birth *</label>
+              <input required type="date" value={form.date_of_birth} onChange={(e) => set("date_of_birth", e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white
+                           focus:outline-none focus:border-blue-500 transition-colors" />
+            </div>
+
+            {/* Gender */}
+            <div>
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Gender *</label>
+              <select value={form.gender} onChange={(e) => set("gender", e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white
+                           focus:outline-none focus:border-blue-500 transition-colors appearance-none">
+                <option>Male</option>
+                <option>Female</option>
+                <option>Other</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            {/* Phone */}
+            <div>
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Phone *</label>
+              <input required type="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)}
+                placeholder="+91 98765 43210"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white
+                           placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
+            </div>
+
+            {/* Blood Group */}
+            <div>
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Blood Group</label>
+              <select value={form.blood_group || ""} onChange={(e) => set("blood_group", e.target.value || null)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white
+                           focus:outline-none focus:border-blue-500 transition-colors appearance-none">
+                <option value="">Unknown</option>
+                {BLOOD_GROUPS.map((b) => <option key={b}>{b}</option>)}
+              </select>
+            </div>
+          </div>
+
+          {/* Allergies */}
+          <div>
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+              Known Allergies
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={allergyInput}
+                onChange={(e) => setAllergyInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAllergy(); } }}
+                placeholder="e.g. Penicillin"
+                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white
+                           placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
+              <button type="button" onClick={addAllergy}
+                className="px-3 py-2.5 bg-slate-700 hover:bg-slate-600 rounded-xl text-xs font-bold text-white transition-colors">
+                Add
+              </button>
+            </div>
+            {form.allergies.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {form.allergies.map((a) => (
+                  <span key={a} className="flex items-center gap-1 px-2.5 py-1 bg-amber-900/50 border border-amber-700/50
+                                           text-amber-300 text-xs rounded-lg font-medium">
+                    {a}
+                    <button type="button" onClick={() => set("allergies", form.allergies.filter((x) => x !== a))}
+                      className="hover:text-red-400 transition-colors">×</button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button type="submit" disabled={loading}
+            className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-bold
+                       transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">
+            {loading ? (
+              <span className="flex items-center justify-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" /> Creating...
+              </span>
+            ) : "Create Patient"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   DOCTOR QUEUE DASHBOARD
+──────────────────────────────────────────────────────────────────────────────*/
+export default function DoctorDashboard() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [doctor, setDoctor] = useState<{ full_name: string; specialization: string } | null>(null);
 
   useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedQuery(searchQuery);
-    }, 300);
-    return () => clearTimeout(handler);
-  }, [searchQuery]);
-
-  // Nudge shake listener
-  useEffect(() => {
-    const handleNudge = () => {
-      setShouldShake(true);
-      setTimeout(() => setShouldShake(false), 500);
-    };
-    window.addEventListener("nudge-patient-queue", handleNudge);
-    return () => window.removeEventListener("nudge-patient-queue", handleNudge);
+    api.getMe().then(setDoctor).catch(() => {});
   }, []);
 
-  // Query patient list
-  const { data: patients = [], isLoading } = useQuery({
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(searchQuery), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  const { data: patients = [], isLoading, refetch } = useQuery({
     queryKey: ["patients", debouncedQuery],
     queryFn: () => api.searchPatients(debouncedQuery, "name"),
   });
 
-  // Query selected patient
-  const { data: selectedPatient } = useQuery({
-    queryKey: ["patient", selectedPatientId],
-    queryFn: () => api.getPatient(selectedPatientId!),
-    enabled: !!selectedPatientId,
-  });
+  const handleLogout = () => {
+    api.logout();
+    router.push("/login");
+  };
+
+  const startConsultation = (patientId: string) => {
+    router.push(`/patient/${patientId}/consultation`);
+  };
+
+  const patientAge = (dob: string) => {
+    if (!dob) return "";
+    const age = Math.floor((Date.now() - new Date(dob).getTime()) / (1000 * 60 * 60 * 24 * 365.25));
+    return `${age}y`;
+  };
 
   return (
-    <DashboardLayout>
-      <div className="h-full w-full p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 overflow-y-auto pb-24">
-        
-        {/* Left column: Patient Queue / List */}
-        <div className={`lg:col-span-5 bg-white border border-[#E5E7EB] rounded-2xl p-5 flex flex-col shadow-sm h-fit max-h-[80vh] transition-all ${
-          shouldShake ? "animate-shake ring-2 ring-amber-400" : ""
-        }`}>
-          <div className="mb-4">
-            <h2 className="text-base font-bold text-[#111827]">Doctor's Patient Queue</h2>
-            <p className="text-xs text-[#6B7280] mt-0.5">Select a patient to review profile or begin a voice consultation</p>
-          </div>
+    <div className="min-h-screen bg-slate-950 flex flex-col" style={{ fontFamily: "'Inter', sans-serif" }}>
 
-          <div className="relative mb-4">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <Search className="h-4 w-4 text-[#6B7280]" />
-            </span>
+      {/* Add Patient Modal */}
+      {showAddModal && (
+        <AddPatientModal
+          onClose={() => setShowAddModal(false)}
+          onCreated={() => queryClient.invalidateQueries({ queryKey: ["patients"] })}
+        />
+      )}
+
+      {/* ── Header ──────────────────────────────────────────────────────────── */}
+      <header className="bg-slate-900 border-b border-slate-800 px-4 py-3.5 flex items-center justify-between sticky top-0 z-30">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/20 flex items-center justify-center">
+            <Stethoscope className="h-4.5 w-4.5 text-blue-400" />
+          </div>
+          <div>
+            <h1 className="font-bold text-white text-sm leading-tight">
+              {doctor?.full_name ? `Dr. ${doctor.full_name.split(" ").pop()}` : "Doctor"}
+            </h1>
+            <p className="text-[10px] text-slate-500">{doctor?.specialization || "MetroVoice AI"}</p>
+          </div>
+        </div>
+        <button onClick={handleLogout}
+          className="flex items-center gap-1.5 text-slate-500 hover:text-white text-xs font-bold
+                     px-3 py-2 rounded-xl hover:bg-slate-800 transition-colors">
+          <LogOut className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Sign out</span>
+        </button>
+      </header>
+
+      {/* ── Main content ─────────────────────────────────────────────────────── */}
+      <main className="flex-1 overflow-y-auto px-4 py-5 pb-24 max-w-2xl mx-auto w-full">
+
+        {/* Welcome banner */}
+        <div className="bg-gradient-to-r from-blue-600/20 to-violet-600/10 border border-blue-800/30
+                        rounded-2xl p-4 mb-5 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-blue-600/30 flex items-center justify-center shrink-0">
+            <Mic className="h-5 w-5 text-blue-400" />
+          </div>
+          <div>
+            <p className="font-bold text-white text-sm">Ready to prescribe with your voice</p>
+            <p className="text-xs text-slate-400 mt-0.5">Select a patient below to start consultation</p>
+          </div>
+        </div>
+
+        {/* Search + Add row */}
+        <div className="flex gap-2 mb-4">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500 pointer-events-none" />
             <input
+              id="patient-search"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search patients by name..."
-              className="block w-full pl-9 pr-3 py-2 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl text-xs placeholder-[#6B7280] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-all"
+              placeholder="Search patient by name..."
+              className="w-full pl-9 pr-3.5 py-3 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white
+                         placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500
+                         transition-colors"
             />
           </div>
+          <button
+            id="add-patient-btn"
+            onClick={() => setShowAddModal(true)}
+            className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 px-4 py-3 rounded-xl
+                       text-sm font-bold text-white transition-all active:scale-95 shrink-0">
+            <Plus className="h-4 w-4" />
+            <span className="hidden sm:inline">New Patient</span>
+          </button>
+          <button onClick={() => refetch()}
+            className="p-3 bg-slate-800 hover:bg-slate-700 rounded-xl text-slate-400 hover:text-white transition-colors">
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-            {isLoading ? (
-              <div className="space-y-2.5 animate-pulse">
-                {[1, 2, 3, 4].map((n) => (
-                  <div key={n} className="p-3 border border-slate-100 rounded-xl flex items-center justify-between bg-white">
-                    <div className="flex items-center gap-3 w-full">
-                      <div className="bg-slate-150 h-9 w-9 rounded-xl shrink-0" />
-                      <div className="space-y-2 w-1/2">
-                        <div className="h-3 bg-slate-200 rounded w-3/4" />
-                        <div className="h-2 bg-slate-100 rounded w-1/2" />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : patients.length === 0 ? (
-              <p className="text-xs text-[#6B7280] text-center py-6">No patient records found.</p>
-            ) : (
-              patients.map((pat) => (
-                <div
-                  key={pat.id}
-                  onClick={() => setSelectedPatientId(pat.id)}
-                  className={`p-3 border rounded-xl flex items-center justify-between cursor-pointer transition-all ${
-                    selectedPatientId === pat.id
-                      ? "border-[#2563EB] bg-blue-50/50 shadow-sm"
-                      : "border-slate-100 hover:border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="bg-slate-100 p-2.5 rounded-xl text-[#6B7280]">
-                      <User className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-[#111827]">{pat.full_name}</p>
-                      <p className="text-[10px] text-[#6B7280] font-mono mt-0.5">DOB: {pat.date_of_birth}</p>
-                    </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-[#6B7280]" />
-                </div>
-              ))
-            )}
+        {/* Stats bar */}
+        <div className="grid grid-cols-2 gap-3 mb-5">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+            <p className="text-2xl font-bold text-white">{patients.length}</p>
+            <p className="text-xs text-slate-500 mt-0.5">Patients in queue</p>
+          </div>
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+            <p className="text-2xl font-bold text-emerald-400">Ready</p>
+            <p className="text-xs text-slate-500 mt-0.5">Voice system</p>
           </div>
         </div>
 
-        {/* Right column: Patient Card & Consulting Start options */}
-        <div className="lg:col-span-7">
-          {selectedPatient ? (
-            <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 shadow-sm space-y-6 animate-fade-in">
-              <div className="flex items-start justify-between border-b border-[#E5E7EB] pb-4">
-                <div>
-                  <h3 className="text-lg font-bold text-[#111827]">{selectedPatient.full_name}</h3>
-                  <p className="text-xs text-[#6B7280] mt-1">DOB: {selectedPatient.date_of_birth} | Phone: {selectedPatient.phone}</p>
-                </div>
-                <span className="bg-blue-50 text-[#2563EB] border border-blue-100 text-xs px-2.5 py-1 rounded-md font-bold">
-                  Cardiology Clinic
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 text-xs">
-                <div>
-                  <span className="font-bold text-[#6B7280] uppercase tracking-wider block">Blood Group</span>
-                  <span className="text-[#DC2626] font-bold text-sm mt-1 inline-block">{selectedPatient.blood_group || "N/A"}</span>
-                </div>
-                <div>
-                  <span className="font-bold text-[#6B7280] uppercase tracking-wider block">Allergies Warning</span>
-                  <span className="text-[#111827] font-semibold text-xs mt-1 inline-block">
-                    {selectedPatient.allergies.join(", ") || "No known allergies"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Consultation flow prompt options */}
-              <div className="bg-blue-50/50 border border-blue-100 rounded-xl p-4 flex gap-4">
-                <Clipboard className="h-8 w-8 text-[#2563EB] shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Active Voice Consultation Room</h4>
-                  <p className="text-xs text-[#6B7280] mt-1">
-                    Entering the room starts a consultation. While consulting, the portal transcribes conversation, allows patient RAG matching, and compiles SOAP notes.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                <button
-                  onClick={() => window.location.href = `/patient/${selectedPatient.id}/consultation`}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-3 bg-[#2563EB] hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer transition-all active:scale-95"
-                >
-                  <Play className="h-4 w-4 fill-white" />
-                  <span>Start Live Voice Consultation</span>
-                </button>
-                
-                <button
-                  onClick={() => window.location.href = `/patient/${selectedPatient.id}`}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-3 bg-white border border-[#E5E7EB] text-[#111827] hover:bg-[#F8FAFC] hover:border-slate-300 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95"
-                >
-                  <History className="h-4 w-4 text-[#2563EB]" />
-                  <span>View Clinical History</span>
-                </button>
-
-                <button
-                  onClick={() => handleDeletePatient(selectedPatient.id)}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-3 bg-white border border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-sm"
-                >
-                  <Trash2 className="h-4 w-4 text-red-600" />
-                  <span>Delete Patient</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 shadow-sm space-y-6 animate-fade-in">
-              {/* Welcome banner */}
-              <div className="bg-gradient-to-r from-blue-50/50 to-indigo-50/30 border border-blue-100/50 rounded-2xl p-5 relative overflow-hidden">
-                <div className="relative z-10 space-y-1">
-                  <span className="text-[10px] font-bold text-[#2563EB] bg-blue-100/80 px-2 py-0.5 rounded-full uppercase tracking-wider">
-                    Portal Active
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900 pt-1">Welcome back, Dr. Sarah Jenkins 🩺</h3>
-                  <p className="text-xs text-slate-500 max-w-lg leading-relaxed mt-1">
-                    MetroVoice AI is ready. Select a patient from the queue to review profile metrics, run drug safety checks, or record a live consultation.
-                  </p>
-                </div>
-                <div className="absolute right-4 bottom-0 opacity-10 pointer-events-none">
-                  <User className="h-32 w-32 text-blue-900" />
-                </div>
-              </div>
-
-              {/* Responsive Stats Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {isLoading ? (
-                  [1, 2, 3, 4].map((n) => (
-                    <div key={n} className="border border-slate-100 bg-[#F8FAFC]/30 rounded-xl p-4 flex flex-col justify-between animate-pulse">
-                      <div className="flex items-start justify-between">
-                        <div className="h-3 bg-slate-200 rounded w-2/3" />
-                        <div className="h-6 w-6 bg-slate-150 rounded" />
-                      </div>
-                      <div className="mt-4 space-y-1">
-                        <div className="h-5 bg-slate-200 rounded w-1/2" />
-                        <div className="h-2.5 bg-slate-100 rounded w-3/4" />
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  [
-                    {
-                      label: "Patients Waiting",
-                      value: patients.length,
-                      icon: Users,
-                      color: "text-blue-600 bg-blue-50 border-blue-100",
-                      description: "Active in clinic queue"
-                    },
-                    {
-                      label: "Prescriptions Issued",
-                      value: "14", // TODO: Replace with live query of today's prescriptions
-                      icon: CheckCircle2,
-                      color: "text-emerald-600 bg-emerald-50 border-emerald-100",
-                      description: "Finalized today"
-                    },
-                    {
-                      label: "OCR Records Logged",
-                      value: "12", // TODO: Replace with live query of patient documents
-                      icon: Clipboard,
-                      color: "text-amber-600 bg-amber-50 border-amber-100",
-                      description: "Scanned files processed"
-                    },
-                    {
-                      label: "Avg. Session Length",
-                      value: "6m 45s", // TODO: Replace with live query of consultation average durations
-                      icon: Clock,
-                      color: "text-purple-600 bg-purple-50 border-purple-100",
-                      description: "Per voice dictation"
-                    }
-                  ].map((stat, idx) => {
-                    const StatIcon = stat.icon;
-                    return (
-                      <div key={idx} className="border border-[#E5E7EB] bg-[#F8FAFC]/50 rounded-xl p-4 flex flex-col justify-between hover:shadow-sm transition-all">
-                        <div className="flex items-start justify-between">
-                          <span className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wider leading-tight">{stat.label}</span>
-                          <div className={`p-1.5 rounded-lg border ${stat.color}`}>
-                            <StatIcon className="h-4 w-4" />
-                          </div>
-                        </div>
-                        <div className="mt-3">
-                          <span className="text-xl font-bold text-[#111827] tracking-tight">{stat.value}</span>
-                          <span className="text-[9px] text-[#6B7280] block mt-0.5 font-medium">{stat.description}</span>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Bottom split grid: Quick guide & Checklist */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
-                {/* Voice Dictation Quick Guide */}
-                <div className="border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-blue-50 border border-blue-100">
-                      <Sparkles className="h-4 w-4 text-[#2563EB]" />
-                    </div>
-                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Voice consultation room guide</span>
+        {/* Patient list */}
+        {isLoading ? (
+          <div className="flex items-center justify-center py-16">
+            <Loader2 className="h-6 w-6 text-blue-400 animate-spin" />
+          </div>
+        ) : patients.length === 0 ? (
+          <div className="text-center py-16">
+            <User className="h-12 w-12 text-slate-700 mx-auto mb-3" />
+            <p className="text-slate-400 font-medium text-sm">
+              {debouncedQuery ? `No patients matching "${debouncedQuery}"` : "No patients yet"}
+            </p>
+            <p className="text-slate-600 text-xs mt-1">
+              {debouncedQuery ? "Try a different search" : "Add your first patient to get started"}
+            </p>
+            {!debouncedQuery && (
+              <button onClick={() => setShowAddModal(true)}
+                className="mt-4 flex items-center gap-2 mx-auto bg-blue-600 hover:bg-blue-500
+                           px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-colors">
+                <Plus className="h-4 w-4" /> Add First Patient
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {patients.map((patient) => (
+              <div key={patient.id}
+                className="bg-slate-900 border border-slate-800 rounded-2xl p-4
+                           hover:border-slate-700 hover:bg-slate-800/60 transition-all group">
+                <div className="flex items-start gap-3">
+                  {/* Avatar */}
+                  <div className="w-10 h-10 rounded-full bg-blue-600/20 border border-blue-500/20
+                                  flex items-center justify-center shrink-0">
+                    <User className="h-5 w-5 text-blue-400" />
                   </div>
-                  <div className="space-y-3 text-xs">
-                    {[
-                      { step: "1", title: "Select a patient", desc: "Choose a patient from the waiting queue on the left side panel." },
-                      { step: "2", title: "Record dictation", desc: "Click 'Start Live Voice Consultation' and speak vitals, diagnoses, and medicines." },
-                      { step: "3", title: "Review AI SOAP", desc: "Let the AI parse the audio transcript, analyze drug safety conflicts, and generate prescription drafts." }
-                    ].map((step) => (
-                      <div key={step.step} className="flex gap-3">
-                        <span className="h-5 w-5 rounded-full bg-blue-50 text-[#2563EB] border border-blue-100 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
-                          {step.step}
+
+                  {/* Info */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-bold text-white text-sm truncate">{patient.full_name}</p>
+                      {patient.allergies.length > 0 && (
+                        <div className="flex items-center gap-1 bg-amber-900/40 border border-amber-700/40
+                                        px-2 py-0.5 rounded-lg shrink-0">
+                          <AlertTriangle className="h-3 w-3 text-amber-400" />
+                          <span className="text-[10px] text-amber-400 font-bold">{patient.allergies.length}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
+                      {patient.date_of_birth && (
+                        <span className="flex items-center gap-1 text-xs text-slate-500">
+                          <Calendar className="h-3 w-3" />
+                          {patientAge(patient.date_of_birth)}
+                          {patient.gender ? ` · ${patient.gender[0]}` : ""}
                         </span>
-                        <div>
-                          <p className="font-bold text-slate-800">{step.title}</p>
-                          <p className="text-slate-500 text-[11px] mt-0.5 leading-relaxed">{step.desc}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                      )}
+                      {patient.blood_group && (
+                        <span className="flex items-center gap-1 text-xs text-red-400 font-bold">
+                          <Droplets className="h-3 w-3" />
+                          {patient.blood_group}
+                        </span>
+                      )}
+                      {patient.phone && (
+                        <span className="flex items-center gap-1 text-xs text-slate-500">
+                          <Phone className="h-3 w-3" />
+                          {patient.phone}
+                        </span>
+                      )}
+                    </div>
 
-                {/* Priority Clinical Reminders */}
-                <div className="border border-[#E5E7EB] rounded-2xl p-5 space-y-4 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="p-1.5 rounded-lg bg-amber-50 border border-amber-100">
-                        <ClipboardList className="h-4 w-4 text-[#F59E0B]" />
+                    {patient.allergies.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-2">
+                        {patient.allergies.slice(0, 3).map((a) => (
+                          <span key={a} className="px-1.5 py-0.5 bg-amber-900/40 text-amber-400 text-[10px] rounded-md font-medium">
+                            {a}
+                          </span>
+                        ))}
+                        {patient.allergies.length > 3 && (
+                          <span className="text-[10px] text-slate-500">+{patient.allergies.length - 3} more</span>
+                        )}
                       </div>
-                      <span className="text-xs font-bold text-slate-800 uppercase tracking-wider font-semibold">Priority reminders checklist</span>
-                    </div>
-                    <div className="space-y-2.5 text-xs">
-                      {[
-                        "Verify Penicillin allergy warnings before prescription writing",
-                        "Approve pending scanned document OCR reports",
-                        "Synchronize consultation audio logs with database",
-                        "Review cardiology clinic queue status"
-                      ].map((item, index) => (
-                        <div key={index} className="flex items-start gap-2.5">
-                          <input type="checkbox" defaultChecked={index === 3} className="mt-0.5 accent-[#2563EB]" />
-                          <span className={`text-[11px] leading-tight ${index === 3 ? "line-through text-slate-400 font-normal" : "text-slate-600 font-medium"}`}>{item}</span>
-                        </div>
-                      ))}
-                    </div>
+                    )}
                   </div>
-                  <div className="text-[10px] text-slate-400 font-medium border-t border-slate-100 pt-3">
-                    📋 Checklist resets automatically at midnight
-                  </div>
+
+                  {/* Start consultation CTA */}
+                  <button
+                    id={`consult-btn-${patient.id}`}
+                    onClick={() => startConsultation(patient.id)}
+                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500
+                               px-3 py-2.5 rounded-xl text-xs font-bold text-white
+                               transition-all active:scale-95 shrink-0 shadow-lg shadow-blue-600/20">
+                    <Mic className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Consult</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-
-      </div>
-
-      {/* Visual nudge animation */}
-      <style>{`
-        @keyframes shake {
-          0%, 100% { transform: translateX(0); }
-          20%, 60% { transform: translateX(-6px); }
-          40%, 80% { transform: translateX(6px); }
-        }
-        .animate-shake {
-          animation: shake 0.3s ease-in-out;
-        }
-      `}</style>
-    </DashboardLayout>
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
   );
 }

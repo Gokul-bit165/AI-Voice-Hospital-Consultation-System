@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { api } from "@/lib/api";
-import { Lock, Mail, Activity } from "lucide-react";
+import { Lock, Mail, Activity, ArrowRight } from "lucide-react";
+import Link from "next/link";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -52,8 +53,8 @@ export default function LoginPage() {
           <div className="inline-flex p-3 bg-blue-50 border border-blue-100 rounded-2xl mb-4">
             <Activity className="h-7 w-7 text-[#2563EB] animate-pulse" />
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-[#111827] uppercase">MetroVoice Portal</h1>
-          <p className="text-xs text-[#6B7280] mt-1 font-semibold uppercase tracking-wider">Clinical Workspace Suite</p>
+          <h1 className="text-xl font-bold tracking-tight text-[#111827] uppercase">MetroVoice AI</h1>
+          <p className="text-xs text-[#6B7280] mt-1 font-semibold uppercase tracking-wider">Voice-to-Prescription</p>
         </div>
 
         {error && (
@@ -111,29 +112,13 @@ export default function LoginPage() {
         </form>
 
         <div className="mt-8 pt-6 border-t border-[#E5E7EB] text-center">
-          <p className="text-[10px] text-[#6B7280] mb-3.5 font-bold uppercase tracking-wider">
-            Quick Testing Access
+          <p className="text-sm text-[#6B7280]">
+            New doctor?{" "}
+            <Link href="/signup"
+              className="text-[#2563EB] font-bold hover:underline inline-flex items-center gap-1">
+              Sign up free <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </p>
-          <div className="grid grid-cols-3 gap-2 text-[10px]">
-            <button
-              onClick={() => handleQuickFill("doctor")}
-              className="px-2 py-2.5 bg-white hover:bg-slate-50 border border-[#E5E7EB] text-[#2563EB] font-bold rounded-xl cursor-pointer transition-colors shadow-xs"
-            >
-              Doctor Desk
-            </button>
-            <button
-              onClick={() => handleQuickFill("reception")}
-              className="px-2 py-2.5 bg-white hover:bg-slate-50 border border-[#E5E7EB] text-[#2563EB] font-bold rounded-xl cursor-pointer transition-colors shadow-xs"
-            >
-              Reception
-            </button>
-            <button
-              onClick={() => handleQuickFill("admin")}
-              className="px-2 py-2.5 bg-white hover:bg-slate-50 border border-[#E5E7EB] text-slate-700 font-bold rounded-xl cursor-pointer transition-colors shadow-xs"
-            >
-              Admin Desk
-            </button>
-          </div>
         </div>
       </div>
     </div>

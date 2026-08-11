@@ -2,1765 +2,777 @@
 
 import React, { useState, useEffect, useRef, useCallback, use } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter, useSearchParams } from "next/navigation";
-import DashboardLayout from "@/components/DashboardLayout";
+import { useRouter } from "next/navigation";
+import { api, Visit, Medicine } from "@/lib/api";
 import LiveCaption from "@/components/LiveCaption";
-import { TimeSeriesChart } from "@/components/TimeSeriesChart";
-import { api, Visit, Vitals, Medicine } from "@/lib/api";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
-  ArrowLeft, Loader2, CheckCircle, Printer,
-  Mic, MicOff, Plus, Trash2, Pill, Activity,
-  BookOpen, Send, Sparkles, ShieldCheck, Heart,
-  FileText, Clock, Wrench, Eye, EyeOff, Copy, RotateCcw,
-  ChevronDown, ChevronRight, ShieldAlert, Maximize2,
-  GripVertical, History, AlertTriangle, Info, Brain, Zap, Square,
-  RefreshCw, MoreHorizontal
+  ArrowLeft, Mic, MicOff, Square, Loader2, CheckCircle,
+  Printer, AlertTriangle, ShieldCheck, Pill, Plus, Trash2,
+  RefreshCw, Share2, ChevronDown, ChevronUp, User, Phone,
+  Heart, Droplets, Sparkles, FileText, Send
 } from "lucide-react";
 
-// ─── Agent types ──────────────────────────────────────────────────────────────
-type AgentStepUI = {
-  type: "tool_call" | "observation" | "error";
-  tool_name?: string;
-  tool_args?: Record<string, any>;
-  label?: string;
-  result?: string;
-  duration_ms?: number;
-  is_safety_relevant?: boolean;
-};
-type AgentMessage = {
-  id: string;
-  sender: "user" | "agent";
-  // User message
-  text?: string;
-  // Agent message
-  steps?: AgentStepUI[];
-  streamingText?: string;
-  finalText?: string;
-  isStreaming?: boolean;
-  isThinking?: boolean;
-  thinkingMsg?: string;
-  isGrounded?: boolean;
-  hasSafetyDisclaimer?: boolean;
-  tool_calls_made?: string[];
-  isError?: boolean;
-};
-type Tab = "vitals" | "rx" | "history";
+/* ─────────────────────────────────────────────────────────────────────────────
+   TYPES
+──────────────────────────────────────────────────────────────────────────────*/
+interface AllergyStatus {
+  drug_name: string;
+  has_conflict: boolean;
+  conflict_details: string;
+  allergy_data_present: boolean;
+}
 
-import { MEDICINES_LIST } from "@/lib/medicines";
-import { AgentMessageBubble } from "@/components/AgentMessageBubble";
+type RecordingState = "idle" | "recording" | "processing" | "done";
 
-// Helper to parse frequency string like "1-0-1" or fallback
-const parseFrequency = (freqStr: string) => {
-  const parts = (freqStr || "").split("-");
-  if (parts.length === 3) {
-    return {
-      morn: parts[0] === "1",
-      aft: parts[1] === "1",
-      night: parts[2] === "1"
-    };
-  }
+/* ─────────────────────────────────────────────────────────────────────────────
+   HELPERS
+──────────────────────────────────────────────────────────────────────────────*/
+const parseFrequency = (f: string) => {
+  const p = (f || "").split("-");
+  if (p.length === 3) return { morn: p[0] === "1", aft: p[1] === "1", night: p[2] === "1" };
   return { morn: false, aft: false, night: false };
 };
+const fmtFreq = (m: boolean, a: boolean, n: boolean) =>
+  `${m ? "1" : "0"}-${a ? "1" : "0"}-${n ? "1" : "0"}`;
 
-// Helper to format frequency
-const formatFrequency = (morn: boolean, aft: boolean, night: boolean) => {
-  return `${morn ? "1" : "0"}-${aft ? "1" : "0"}-${night ? "1" : "0"}`;
-};
-
-// Classify an AI chat message so the bubble color communicates meaning at a glance
-const classifyMessage = (text: string) => {
-  const t = text.toLowerCase();
-  if (t.includes("allerg") || t.includes("⚠") || t.includes("risk") || t.includes("interaction") || t.includes("avoid")) {
-    return {
-      key: "alert",
-      bubble: "bg-red-50 border border-red-200 text-red-900",
-      icon: AlertTriangle,
-      iconColor: "text-red-600",
-      chip: "bg-red-100 text-red-700",
-    };
-  }
-  if (t.includes("safe") || t.includes("no interaction") || t.includes("normal") || t.includes("✅")) {
-    return {
-      key: "safe",
-      bubble: "bg-emerald-50 border border-emerald-200 text-emerald-900",
-      icon: ShieldCheck,
-      iconColor: "text-emerald-600",
-      chip: "bg-emerald-100 text-emerald-700",
-    };
-  }
-  if (t.includes("suggest") || t.includes("alternative") || t.includes("consider") || t.includes("recommend")) {
-    return {
-      key: "suggestion",
-      bubble: "bg-amber-50 border border-amber-200 text-amber-900",
-      icon: Sparkles,
-      iconColor: "text-amber-600",
-      chip: "bg-amber-100 text-amber-700",
-    };
-  }
-  return {
-    key: "info",
-    bubble: "bg-slate-50 border border-slate-200 text-slate-800",
-    icon: Info,
-    iconColor: "text-blue-600",
-    chip: "bg-blue-100 text-blue-700",
-  };
-};
-
-// SVG Patient Profile Silhouette Avatar
-const PatientAvatar = () => (
-  <svg viewBox="0 0 120 120" className="h-20 w-20 rounded-2xl border border-[#E5E7EB] bg-blue-50/50 flex-shrink-0">
-    <rect width="120" height="120" fill="#eff6ff" />
-    <circle cx="60" cy="50" r="24" fill="#93c5fd" />
-    <path d="M 25,105 C 25,85 45,75 60,75 C 75,75 95,85 95,105" fill="#3b82f6" />
-    <circle cx="60" cy="50" r="20" fill="#fed7aa" />
-    <path d="M 38,46 C 36,36 44,28 60,28 C 76,28 84,36 82,46 C 78,34 42,34 38,46 Z" fill="#475569" />
-    <rect x="54" y="65" width="12" height="15" fill="#fed7aa" />
-    <path d="M 40,82 L 80,82 L 72,105 L 48,105 Z" fill="#1e40af" />
-    <path d="M 60,82 L 48,95 L 60,105 L 72,95 Z" fill="#ffffff" />
-  </svg>
-);
-
-// Simple sparkline visualizer using SVG
-const Sparkline = ({ points, color }: { points: number[]; color: string }) => {
-  if (!points || points.length < 2) {
-    points = [65, 78, 72, 85, 75, 78];
-  }
-  const width = 90;
-  const height = 26;
-  const max = Math.max(...points);
-  const min = Math.min(...points);
-  const range = max - min || 1;
-  const coords = points.map((p, i) => {
-    const x = (i / (points.length - 1)) * width;
-    const y = height - ((p - min) / range) * height;
-    return `${x},${y}`;
-  });
-  return (
-    <svg width={width} height={height} className="overflow-visible">
-      <path
-        d={`M ${coords.join(" L ")}`}
-        fill="none"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-};
-
-const getLevenshteinDistance = (a: string, b: string): number => {
-  const tmp: number[][] = [];
-  for (let i = 0; i <= a.length; i++) {
-    tmp[i] = [i];
-  }
-  for (let j = 0; j <= b.length; j++) {
-    tmp[0][j] = j;
-  }
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      tmp[i][j] = Math.min(
-        tmp[i - 1][j] + 1,
-        tmp[i][j - 1] + 1,
-        tmp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
-      );
-    }
-  }
-  return tmp[a.length][b.length];
-};
-
-const getMedicineSuggestion = (input: string): string | null => {
-  if (!input || input.trim() === "") return null;
-  const name = input.trim().toLowerCase();
-  
-  const hasExact = MEDICINES_LIST.some((m) => m.toLowerCase() === name);
-  if (hasExact) return null;
-  
-  let bestMatch: string | null = null;
-  let minDistance = 999;
-  
-  for (const med of MEDICINES_LIST) {
-    const medLower = med.toLowerCase();
-    
-    if (medLower.includes(name) && name.length >= 3) {
-      return med;
-    }
-    if (name.includes(medLower) && medLower.length >= 3) {
-      return med;
-    }
-    
-    const dist = getLevenshteinDistance(name, medLower);
-    
-    const targetLen = medLower.length;
-    let maxDist = 3;
-    if (targetLen <= 5) maxDist = 1;
-    else if (targetLen <= 8) maxDist = 2;
-    else maxDist = 4;
-
-    if (dist < minDistance && dist <= maxDist) {
-      minDistance = dist;
-      bestMatch = med;
-    }
-  }
-  
-  return bestMatch;
-};
-
-const TABS: { id: Tab; label: string; icon: any }[] = [
-  { id: "vitals", label: "Vitals & Voice", icon: Activity },
-  { id: "rx", label: "Prescription", icon: Pill },
-  { id: "history", label: "Trends & Labs", icon: History },
-];
-
-export default function ConsultationPage({
-  params: paramsPromise,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id: patientId } = use(paramsPromise);
+/* ─────────────────────────────────────────────────────────────────────────────
+   MAIN PAGE COMPONENT
+──────────────────────────────────────────────────────────────────────────────*/
+export default function ConsultationPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: patientId } = use(params);
+  const router = useRouter();
   const queryClient = useQueryClient();
 
-  const [activeVisit, setActiveVisit] = useState<Visit | null>(null);
-  const [currentUser, setCurrentUser] = useState<{ full_name: string; specialization: string } | null>(null);
-  const [expandedLab, setExpandedLab] = useState<string | null>(null);
-  
-  const [activeEditName, setActiveEditName] = useState("");
-  const [debouncedEditName, setDebouncedEditName] = useState("");
-  const [activeEditIndex, setActiveEditIndex] = useState<number | null>(null);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedEditName(activeEditName);
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [activeEditName]);
-  
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const activeTab = (searchParams.get("tab") || "vitals") as Tab;
-  const handleTabChange = (tabId: Tab) => {
-    router.push(`/patient/${patientId}/consultation?tab=${tabId}`);
-  };
-
-  const [finalTranscript, setFinalTranscript] = useState("");
-  const [interimTranscript, setInterimTranscript] = useState("");
-  const recognitionRef = useRef<any>(null);
-  const finalTranscriptRef = useRef<string>("");
-
-  // ── Resizable AI assistant panel ─────────────────────────────────────────
-  const [chatWidth, setChatWidth] = useState(420);
-  const isResizing = useRef(false);
-
-  const startResize = useCallback(() => {
-    isResizing.current = true;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-  }, []);
-
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (!isResizing.current) return;
-      const next = window.innerWidth - e.clientX;
-      setChatWidth(Math.min(640, Math.max(340, next)));
-    };
-    const onUp = () => {
-      isResizing.current = false;
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, []);
-
-  // ── Voice dictation ──────────────────────────────────────────────────────
-  const [dictating, setDictating] = useState(false);
-  const [dictationLoading, setDictationLoading] = useState(false);
-  const [dictationStatus, setDictationStatus] = useState("");
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-
-  // ── Data states ──────────────────────────────────────────────────────────
+  /* ── State ──────────────────────────────────────────────────────────────── */
+  const [visit, setVisit] = useState<Visit | null>(null);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
-  const [vitals, setVitals] = useState<Vitals>({ bp: "", hr: "", temp: "", weight: "", spo2: "" });
-  const [saving, setSaving] = useState(false);
-  const [printLoading, setPrintLoading] = useState(false);
+  const [recordingState, setRecordingState] = useState<RecordingState>("idle");
+  const [transcript, setTranscript] = useState("");
+  const [liveTranscript, setLiveTranscript] = useState({ finalText: "", interimText: "" });
+  const [allergyStatuses, setAllergyStatuses] = useState<Record<string, AllergyStatus>>({});
+  const [hasConflict, setHasConflict] = useState(false);
+  const [chiefComplaint, setChiefComplaint] = useState("");
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; type: "success" | "error" | "info" } | null>(null);
+  const [showRxPanel, setShowRxPanel] = useState(false); // mobile bottom sheet toggle
+  const [isParsing, setIsParsing] = useState(false);
 
-  // ── Timer state ──────────────────────────────────────────────────────────
-  const [secondsElapsed, setSecondsElapsed] = useState(768);
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setSecondsElapsed((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  /* ── Refs ───────────────────────────────────────────────────────────────── */
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
 
-  const formatTimer = (secs: number) => {
-    const hrs = Math.floor(secs / 3600);
-    const mins = Math.floor((secs % 3600) / 60);
-    const s = secs % 60;
-    return `${hrs > 0 ? hrs.toString().padStart(2, "0") + ":" : ""}${mins
-      .toString()
-      .padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  };
-
-  // ── Agent sidebar ─────────────────────────────────────────────────────────
-  const [agentInput, setAgentInput] = useState("");
-  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([
-    {
-      id: "welcome",
-      sender: "agent",
-      finalText: "Hello Dr. 👋 I'm your **AI Clinical Agent** — I reason step-by-step using your patient's live data. Ask me anything about this patient, a drug interaction, or their history.",
-      steps: [],
-      isGrounded: false,
-    },
-  ]);
-  const [agentRunning, setAgentRunning] = useState(false);
-  const [seenFirstAgentAnswer, setSeenFirstAgentAnswer] = useState(false);
-  const [aiSheetOpen, setAiSheetOpen] = useState(false); // mobile AI slide-up sheet
-  const [chatbotDictating, setChatbotDictating] = useState(false);
-  const [chatbotLoading, setChatbotLoading] = useState(false);
-  const chatbotRecorderRef = useRef<MediaRecorder | null>(null);
-  const chatbotChunksRef = useRef<Blob[]>([]);
-  const abortRef = useRef<AbortController | null>(null);
-  const ragEndRef = useRef<HTMLDivElement>(null);
-
-  const cacheKey = `clinical_agent_chat_${patientId}`;
-
-  // Load agent messages cache and listen for updates from other tabs
-  useEffect(() => {
-    const cached = localStorage.getItem(cacheKey);
-    if (cached) {
-      try {
-        setAgentMessages(JSON.parse(cached));
-        setSeenFirstAgentAnswer(true);
-      } catch (e) {
-        console.error("Failed to parse cached agent messages", e);
-      }
-    }
-
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === cacheKey && e.newValue) {
-        try {
-          setAgentMessages(JSON.parse(e.newValue));
-          setSeenFirstAgentAnswer(true);
-        } catch (err) {
-          console.error("Failed to parse synced agent messages", err);
-        }
-      }
-    };
-    window.addEventListener("storage", handleStorageChange);
-    return () => {
-      window.removeEventListener("storage", handleStorageChange);
-    };
-  }, [cacheKey]);
-
-  // Save agent messages cache
-  useEffect(() => {
-    if (agentMessages.length > 1 || (agentMessages.length === 1 && agentMessages[0].id !== "welcome")) {
-      const cleanMsgs = agentMessages.map(m => ({
-        ...m,
-        isThinking: false,
-        isStreaming: false,
-        streamingText: undefined
-      }));
-      localStorage.setItem(cacheKey, JSON.stringify(cleanMsgs));
-    }
-  }, [agentMessages, cacheKey]);
-
-  // ── Queries ──────────────────────────────────────────────────────────────
-  const { data: patient } = useQuery({
+  /* ── Patient data ───────────────────────────────────────────────────────── */
+  const { data: patient, isLoading: patientLoading } = useQuery({
     queryKey: ["patient", patientId],
     queryFn: () => api.getPatient(patientId),
   });
 
-  const { data: timeline = [] } = useQuery({
-    queryKey: ["patient-timeline", patientId],
-    queryFn: () => api.getPatientTimeline(patientId),
-  });
-
-  const { data: trends } = useQuery({
-    queryKey: ["patient-trends", patientId],
-    queryFn: () => api.getPatientTrends(patientId),
-  });
-
-  const [selectedMetric, setSelectedMetric] = useState("heart_rate");
-  const [selectedRange, setSelectedRange] = useState("30d");
-
-  const { data: vitalsHistory = [], isLoading: isVitalsLoading } = useQuery({
-    queryKey: ["patient-vitals-history", patientId, selectedMetric, selectedRange],
-    queryFn: () => api.getPatientVitalsHistory(patientId, selectedMetric, selectedRange),
-  });
-
-  const { data: labHistory = [], isLoading: isLabHistoryLoading } = useQuery({
-    queryKey: ["patient-lab-history", patientId, expandedLab],
-    queryFn: () => expandedLab ? api.getPatientLabHistory(patientId, expandedLab) : Promise.resolve([]),
-    enabled: !!expandedLab,
-  });
-
-  const getDeltaIndicator = (history: any[]) => {
-    if (history.length < 2) return null;
-    const latest = history[history.length - 1];
-    const prev = history[history.length - 2];
-    const latestVal = parseFloat(latest.value);
-    const prevVal = parseFloat(prev.value);
-    if (isNaN(latestVal) || isNaN(prevVal)) return null;
-    const diff = latestVal - prevVal;
-    const sign = diff >= 0 ? "+" : "";
-    const color = diff <= 0 ? "text-emerald-600 font-bold" : "text-red-600 font-bold";
-    let prevDateStr = "";
-    try {
-      prevDateStr = new Date(prev.timestamp).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-    } catch {
-      prevDateStr = prev.date || "";
-    }
-    return (
-      <span className={`text-[11px] ml-2 ${color}`}>
-        ({sign}{diff.toFixed(1)} since {prevDateStr})
-      </span>
-    );
-  };
-
-  const getUnit = (metric: string) => {
-    switch (metric) {
-      case "heart_rate": return "bpm";
-      case "body_temperature": return "°F";
-      case "oxygen": return "%";
-      case "weight": return "kg";
-      case "bmi": return "";
-      default: return "";
-    }
-  };
-
+  /* ── Auto-start visit on mount ──────────────────────────────────────────── */
   useEffect(() => {
-    api.getMe()
-      .then((u) => setCurrentUser({ full_name: u.full_name, specialization: u.specialization }))
-      .catch(() => {
-        setCurrentUser({ full_name: "Sarah Jenkins", specialization: "Cardiology" });
-      });
-  }, []);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const visit = await api.startVisit(patientId, "Prescription consultation");
-        setActiveVisit(visit);
-        if (visit.vitals) setVitals(visit.vitals);
-        if (visit.prescription) setMedicines(visit.prescription.medicines ?? []);
-      } catch (err: any) {
-        alert("Failed to start session: " + err.message);
+    if (!patientId) return;
+    api.startVisit(patientId, "").then((v) => {
+      setVisit(v);
+      if (v.prescription?.medicines?.length) {
+        setMedicines(v.prescription.medicines);
       }
-    })();
+    }).catch((e) => setError(e.message));
   }, [patientId]);
 
+  /* ── Toast helper ───────────────────────────────────────────────────────── */
+  const showToast = useCallback((msg: string, type: "success" | "error" | "info" = "info") => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 3500);
+  }, []);
+
+  /* ── Allergy check for a single drug ───────────────────────────────────── */
+  const checkAllergy = useCallback(async (drugName: string, visitId: string) => {
+    if (!drugName.trim() || allergyStatuses[drugName]) return;
+    try {
+      const token = localStorage.getItem("access_token");
+      const res = await fetch(`/api/v1/visits/${visitId}/check-allergy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ drug_name: drugName }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setAllergyStatuses((prev) => ({ ...prev, [drugName]: data }));
+      if (data.has_conflict) {
+        setHasConflict(true);
+        showToast(`🚨 Allergy conflict: ${drugName}`, "error");
+      }
+    } catch { /* silent */ }
+  }, [allergyStatuses, showToast]);
+
+  /* Run allergy check whenever medicines list changes ───────────────────── */
   useEffect(() => {
-    ragEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [agentMessages]);
+    if (!visit?.id) return;
+    const newConflict = medicines.some((m) => allergyStatuses[m.name]?.has_conflict);
+    setHasConflict(newConflict);
+    medicines.forEach((m) => {
+      if (m.name && !allergyStatuses[m.name]) {
+        checkAllergy(m.name, visit.id);
+      }
+    });
+  }, [medicines, visit?.id, checkAllergy, allergyStatuses]);
 
-  // ─── Voice Dictation ──────────────────────────────────────────────────────
-  const startDictation = async () => {
-    setDictating(true);
-    setDictationStatus("🎙 Listening — speak now");
-    setFinalTranscript("");
-    setInterimTranscript("");
-    finalTranscriptRef.current = "";
-    chunksRef.current = [];
-    
-    // Start native Web Speech API recognition for realtime captioning
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (SpeechRecognition) {
+  /* ── Audio recording ────────────────────────────────────────────────────── */
+  const startRecording = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      streamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+      const mr = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = mr;
+      audioChunksRef.current = [];
+
+      mr.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
+      mr.onstop = async () => {
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        await processAudio(blob);
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+      };
+
+      mr.start(250);
+      setRecordingState("recording");
+      setTranscript("");
+      setLiveTranscript({ finalText: "", interimText: "🎙️ Listening..." });
+      setPdfBlob(null);
+    } catch (e: any) {
+      setError("Microphone access denied. Please allow microphone in browser settings.");
+    }
+  }, []);
+
+  const stopRecording = useCallback(() => {
+    if (mediaRecorderRef.current?.state === "recording") {
+      mediaRecorderRef.current.stop();
+      setRecordingState("processing");
+      setLiveTranscript({ finalText: "", interimText: "Processing speech..." });
+    }
+  }, []);
+
+  const processAudio = useCallback(async (blob: Blob) => {
+    try {
+      const reader = new FileReader();
+      reader.readAsDataURL(blob);
+      reader.onloadend = async () => {
+        const base64 = (reader.result as string).split(",")[1];
+        const result = await api.transcribeAudio(base64, blob.type.includes("mp4") ? "m4a" : "webm");
+        const text = result.transcript || "";
+        setTranscript(text);
+        setLiveTranscript({ finalText: text || "No speech detected. Try again.", interimText: "" });
+        setRecordingState("done");
+
+        if (text.trim()) {
+          await parseTranscript(text);
+        }
+      };
+    } catch (e: any) {
+      setError("Transcription failed: " + e.message);
+      setRecordingState("idle");
+    }
+  }, [visit]);
+
+  /* ── Parse transcript → medicines ───────────────────────────────────────── */
+  const parseTranscript = useCallback(async (text: string) => {
+    if (!visit?.id || !text.trim()) return;
+    setIsParsing(true);
+    try {
+      const result = await api.createPrescription(visit.id, { transcript: text });
+      if (result.medicines?.length) {
+        setMedicines(result.medicines);
+        setShowRxPanel(true); // auto-open Rx panel on mobile
+        showToast(`✅ ${result.medicines.length} medicine(s) parsed`, "success");
+      } else {
+        showToast("No medicines detected. Edit manually.", "info");
+      }
+    } catch (e: any) {
+      showToast("Parse failed: " + e.message, "error");
+    } finally {
+      setIsParsing(false);
+    }
+  }, [visit?.id, showToast]);
+
+  /* ── Medicine table CRUD ─────────────────────────────────────────────────── */
+  const addMedicine = () => {
+    setMedicines((prev) => [
+      ...prev,
+      { name: "", strength: "", frequency: "1-0-1", duration: "5 days", instructions: "", warnings: "" },
+    ]);
+    setShowRxPanel(true);
+  };
+
+  const updateMedicine = (idx: number, field: keyof Medicine, value: string) => {
+    setMedicines((prev) => prev.map((m, i) => (i === idx ? { ...m, [field]: value } : m)));
+    if (field === "name" && visit?.id) {
+      // Debounce allergy check on name change
+      const timer = setTimeout(() => checkAllergy(value, visit.id), 600);
+      return () => clearTimeout(timer);
+    }
+  };
+
+  const removeMedicine = (idx: number) => {
+    setMedicines((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  /* ── Generate PDF ───────────────────────────────────────────────────────── */
+  const generatePDF = useCallback(async () => {
+    if (!visit?.id || !medicines.length) return;
+    setIsGeneratingPDF(true);
+    try {
+      // Save medicines first
+      if (visit.prescription?.id) {
+        await api.updatePrescription(visit.prescription.id, medicines);
+      } else {
+        await api.createPrescription(visit.id, { medicines });
+      }
+      const refreshed = await api.getVisit(visit.id);
+      setVisit(refreshed);
+      const prescId = refreshed.prescription?.id;
+      if (!prescId) throw new Error("No prescription ID returned");
+
+      const blob = await api.getPrescriptionPDFBlob(prescId);
+      setPdfBlob(blob);
+      showToast("✅ Prescription ready!", "success");
+    } catch (e: any) {
+      showToast("PDF generation failed: " + e.message, "error");
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  }, [visit, medicines, showToast]);
+
+  /* ── Download / Share ────────────────────────────────────────────────────── */
+  const downloadPDF = () => {
+    if (!pdfBlob) return;
+    const url = URL.createObjectURL(pdfBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `prescription_${patient?.full_name?.replace(/\s+/g, "_") || "rx"}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const sharePDF = async () => {
+    if (!pdfBlob) return;
+    const file = new File([pdfBlob], `prescription_${patient?.full_name}.pdf`, { type: "application/pdf" });
+    if (navigator.share && navigator.canShare?.({ files: [file] })) {
       try {
-        const recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = "en-US";
-        
-        recognition.onresult = (event: any) => {
-          let interimTranscript = "";
-          let finalTranscript = "";
-          for (let i = 0; i < event.results.length; ++i) {
-            if (event.results[i].isFinal) {
-              finalTranscript += event.results[i][0].transcript;
-            } else {
-              interimTranscript += event.results[i][0].transcript;
-            }
-          }
-          setFinalTranscript(finalTranscript);
-          setInterimTranscript(interimTranscript);
-          finalTranscriptRef.current = finalTranscript;
-        };
-        
-        recognition.onerror = (e: any) => {
-          console.error("Speech recognition error:", e);
-        };
-        
-        recognition.start();
-        recognitionRef.current = recognition;
-      } catch (err) {
-        console.error("Failed to start SpeechRecognition:", err);
-      }
-    }
-
-    // Detect mobile device to skip MediaRecorder (avoids hardware concurrency conflict)
-    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-    if (isMobile) {
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
-      recorderRef.current = recorder;
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
-      };
-      recorder.onstop = async () => {
-        await parseDictation(new Blob(chunksRef.current, { type: "audio/webm" }));
-        stream.getTracks().forEach((t) => t.stop());
-      };
-      recorder.start();
-    } catch {
-      alert("Microphone access required.");
-      setDictating(false);
-      setDictationStatus("");
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-      }
-    }
-  };
-
-  const stopDictation = () => {
-    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-    
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-    }
-
-    if (isMobile) {
-      setDictating(false);
-      setDictationStatus("⚙ AI parsing...");
-      parseDictationText(finalTranscriptRef.current);
+        await navigator.share({ files: [file], title: "Prescription", text: `Prescription for ${patient?.full_name}` });
+      } catch { /* user cancelled */ }
     } else {
-      if (recorderRef.current && dictating) {
-        recorderRef.current.stop();
-      }
-      setDictating(false);
-      setDictationStatus("⚙ AI parsing...");
+      downloadPDF(); // fallback
     }
   };
 
-  const parseDictationText = async (text: string) => {
-    if (!activeVisit) return;
-    if (!text.trim()) {
-      setDictationStatus("❌ No speech recognized");
-      setTimeout(() => setDictationStatus(""), 3000);
-      return;
-    }
-    setDictationLoading(true);
+  /* ── Save & complete visit ──────────────────────────────────────────────── */
+  const saveAndComplete = useCallback(async () => {
+    if (!visit?.id) return;
+    setIsSaving(true);
     try {
-      const rx = await api.createPrescription(activeVisit.id, { transcript: text });
-      setMedicines(rx.medicines ?? []);
-      setDictationStatus("✅ Parsed!");
-      handleTabChange("rx");
-      setTimeout(() => setDictationStatus(""), 4000);
-    } catch (err: any) {
-      alert("Failed to parse dictation: " + err.message);
-      setDictationStatus("");
+      await api.updateVisit(visit.id, { chief_complaint: chiefComplaint, status: "completed" });
+      showToast("✅ Visit saved", "success");
+      setTimeout(() => router.push("/doctor"), 1200);
+    } catch (e: any) {
+      showToast("Save failed: " + e.message, "error");
     } finally {
-      setDictationLoading(false);
+      setIsSaving(false);
     }
-  };
+  }, [visit?.id, chiefComplaint, showToast, router]);
 
-  const parseDictation = async (blob: Blob) => {
-    if (!activeVisit) return;
-    setDictationLoading(true);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.readAsDataURL(blob);
-        reader.onloadend = async () => {
-          try {
-            const b64 = (reader.result as string).split(",")[1];
-            const rx = await api.createPrescription(activeVisit.id, { audio_base64: b64 });
-            setMedicines(rx.medicines ?? []);
-            setDictationStatus("✅ Parsed!");
-            handleTabChange("rx");
-            setTimeout(() => setDictationStatus(""), 4000);
-            resolve();
-          } catch (err) {
-            reject(err);
-          }
-        };
-        reader.onerror = reject;
-      });
-    } catch (err: any) {
-      setDictationStatus("❌ Failed: " + err.message);
-      setTimeout(() => setDictationStatus(""), 4000);
-    } finally {
-      setDictationLoading(false);
-    }
-  };
-
-  // ─── Medicine helpers ─────────────────────────────────────────────────────
-  const handleMedChange = (i: number, key: keyof Medicine, val: any) => {
-    const list = [...medicines];
-    list[i] = { ...list[i], [key]: val };
-    setMedicines(list);
-  };
-  const addMedRow = () => {
-    setMedicines((prev) => [
-      ...prev,
-      { name: "", strength: "", frequency: "0-0-0", duration: "", instructions: "", warnings: "" },
-    ]);
-    handleTabChange("rx");
-  };
-  const removeMedRow = (i: number) => setMedicines((prev) => prev.filter((_, idx) => idx !== i));
-
-  // Quick-add a medicine suggested by the AI assistant directly into the table
-  const addSuggestedMedicine = (name: string, strength = "") => {
-    setMedicines((prev) => [
-      ...prev,
-      { name, strength, frequency: "0-0-0", duration: "", instructions: "", warnings: "" },
-    ]);
-    handleTabChange("rx");
-  };
-
-  // ─── Agent actions ────────────────────────────────────────────────────────
-  const sendAgentMessage = async (question: string) => {
-    if (!question.trim() || agentRunning) return;
-
-    // Add user message
-    const userMsgId = crypto.randomUUID();
-    const agentMsgId = crypto.randomUUID();
-    setAgentMessages((prev) => [
-      ...prev,
-      { id: userMsgId, sender: "user", text: question },
-      { id: agentMsgId, sender: "agent", isThinking: true, thinkingMsg: "Reasoning about your question…", steps: [], isStreaming: false, streamingText: "" },
-    ]);
-    setAgentRunning(true);
-
-    const abort = new AbortController();
-    abortRef.current = abort;
-
-    const updateAgent = (patch: Partial<AgentMessage>) =>
-      setAgentMessages((prev) => prev.map((m) => (m.id === agentMsgId ? { ...m, ...patch } : m)));
-
-    try {
-      await api.streamAgentQuery(
-        patientId, question, activeVisit?.id,
-        {
-          onThinking: (msg) => updateAgent({ isThinking: true, thinkingMsg: msg }),
-          onToolCall: (tool_name, tool_args, label) =>
-            setAgentMessages((prev) => prev.map((m) =>
-              m.id !== agentMsgId ? m : {
-                ...m,
-                isThinking: false,
-                steps: [...(m.steps ?? []), { type: "tool_call" as const, tool_name, tool_args, label }],
-              }
-            )),
-          onObservation: (tool_name, result, duration_ms, is_safety_relevant) =>
-            setAgentMessages((prev) => prev.map((m) => {
-              if (m.id !== agentMsgId) return m;
-              const steps = [...(m.steps ?? [])];
-              // Update the last tool_call step with observation
-              const lastToolIdx = [...steps].reverse().findIndex(s => s.type === "tool_call" && s.tool_name === tool_name);
-              const idx = lastToolIdx >= 0 ? steps.length - 1 - lastToolIdx : -1;
-              if (idx >= 0) {
-                steps[idx] = { ...steps[idx], result, duration_ms, is_safety_relevant };
-              } else {
-                steps.push({ type: "observation", tool_name, result, duration_ms, is_safety_relevant });
-              }
-              return { ...m, steps };
-            })),
-          onChunk: (chunk) =>
-            setAgentMessages((prev) => prev.map((m) =>
-              m.id === agentMsgId
-                ? { ...m, isThinking: false, isStreaming: true, streamingText: (m.streamingText ?? "") + chunk }
-                : m
-            )),
-          onDone: (data) => {
-            setSeenFirstAgentAnswer(true);
-            setAgentMessages((prev) => prev.map((m) =>
-              m.id === agentMsgId
-                ? { ...m, isStreaming: false, finalText: m.streamingText, streamingText: undefined,
-                    isGrounded: data.is_grounded, hasSafetyDisclaimer: data.has_safety_disclaimer,
-                    tool_calls_made: data.tool_calls_made }
-                : m
-            ));
-          },
-          onError: (msg) => updateAgent({ isError: true, finalText: `⚠️ ${msg}`, isThinking: false, isStreaming: false }),
-        },
-        abort.signal
-      );
-    } catch (err: any) {
-      if (err.name !== "AbortError") {
-        updateAgent({ isError: true, finalText: `⚠️ ${err.message}`, isThinking: false, isStreaming: false });
-      }
-    } finally {
-      setAgentRunning(false);
-      abortRef.current = null;
-    }
-  };
-  const parseChatbotDictation = async (blob: Blob) => {
-    setChatbotLoading(true);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.readAsDataURL(blob);
-        reader.onloadend = async () => {
-          try {
-            const b64 = (reader.result as string).split(",")[1];
-            const res = await api.transcribeAudio(b64, "webm");
-            if (res.transcript) {
-              setAgentInput(res.transcript);
-            }
-            resolve();
-          } catch (err) {
-            reject(err);
-          }
-        };
-        reader.onerror = reject;
-      });
-    } catch (err: any) {
-      console.error("Chatbot dictation failed:", err);
-    } finally {
-      setChatbotLoading(false);
-    }
-  };
-
-  const toggleChatbotDictation = async () => {
-    if (chatbotDictating) {
-      chatbotRecorderRef.current?.stop();
-      setChatbotDictating(false);
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
-      chatbotRecorderRef.current = recorder;
-      chatbotChunksRef.current = [];
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chatbotChunksRef.current.push(e.data);
-      };
-
-      recorder.onstop = async () => {
-        const audioBlob = new Blob(chatbotChunksRef.current, { type: "audio/webm" });
-        await parseChatbotDictation(audioBlob);
-        stream.getTracks().forEach((t) => t.stop());
-      };
-
-      recorder.start();
-      setChatbotDictating(true);
-    } catch (err) {
-      alert("Microphone access required for chatbot voice input.");
-      setChatbotDictating(false);
-    }
-  };
-
-  const handleAgentSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!agentInput.trim()) return;
-    if (chatbotDictating) {
-      chatbotRecorderRef.current?.stop();
-      setChatbotDictating(false);
-    }
-    const q = agentInput;
-    setAgentInput("");
-    sendAgentMessage(q);
-  };
-
-  const stopAgent = () => {
-    abortRef.current?.abort();
-    setAgentRunning(false);
-  };
-
-  const copyMessage = (text: string) => navigator.clipboard.writeText(text);
-  // ─── Print/Save helpers ───────────────────────────────────────────────────
-  const handlePrint = async () => {
-    if (!activeVisit) return;
-    setPrintLoading(true);
-    try {
-      const finalMeds = medicines.filter((m) => m.name.trim() !== "");
-      const rx = await api.createPrescription(activeVisit.id, { medicines: finalMeds });
-      window.location.href = `/patient/${patientId}/prescription/preview?prescriptionId=${rx.id}`;
-    } catch (err: any) {
-      alert("Print error: " + err.message);
-    } finally {
-      setPrintLoading(false);
-    }
-  };
-
-  const handleSaveDraft = async () => {
-    if (!activeVisit) return;
-    setSaving(true);
-    try {
-      await api.updateVisit(activeVisit.id, { vitals });
-      const finalMeds = medicines.filter((m) => m.name.trim() !== "");
-      await api.createPrescription(activeVisit.id, { medicines: finalMeds });
-      alert("Draft consultation saved successfully.");
-    } catch (err: any) {
-      alert("Failed to save draft: " + err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleFinalize = async () => {
-    if (!activeVisit) return;
-    setSaving(true);
-    try {
-      await api.updateVisit(activeVisit.id, { vitals });
-      const finalMeds = medicines.filter((m) => m.name.trim() !== "");
-      const rx = await api.createPrescription(activeVisit.id, { medicines: finalMeds });
-      await api.completeVisit(activeVisit.id);
-      queryClient.invalidateQueries({ queryKey: ["patients"] });
-      alert("Consultation finalized successfully.");
-      window.location.href = `/patient/${patientId}/prescription/preview?prescriptionId=${rx.id}`;
-    } catch (err: any) {
-      alert("Failed to finalize: " + err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // Allergy warning engine
-  const checkMedicineSafety = (medName: string) => {
-    if (!medName) return { safe: true, message: "Safe / No Interaction" };
-    const nameLower = medName.toLowerCase();
-    const hasPenicillinAllergy = patient?.allergies?.some((a) =>
-      a.toLowerCase().includes("penicillin")
+  /* ─────────────────────────────────────────────────────────────────────────
+     RENDER
+  ────────────────────────────────────────────────────────────────────────── */
+  if (patientLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-8 w-8 text-blue-400 animate-spin" />
+          <p className="text-slate-400 text-sm">Loading patient...</p>
+        </div>
+      </div>
     );
+  }
 
-    if (
-      hasPenicillinAllergy &&
-      (nameLower.includes("amoxicillin") ||
-        nameLower.includes("penicillin") ||
-        nameLower.includes("ampicillin") ||
-        nameLower.includes("clavulanate"))
-    ) {
-      return { safe: false, message: "Allergy Risk" };
-    }
-    return { safe: true, message: "Safe" };
-  };
-
-  const getAge = (dobString: string) => {
-    if (!dobString) return "N/A";
-    const dob = new Date(dobString);
-    const today = new Date();
-    let age = today.getFullYear() - dob.getFullYear();
-    const m = today.getMonth() - dob.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
-      age--;
-    }
-    return age;
-  };
-
-  const unresolvedAllergyCount = medicines.filter((m) => !checkMedicineSafety(m.name).safe).length;
+  const allergyList = patient?.allergies || [];
 
   return (
-    <DashboardLayout vitals={vitals} setVitals={setVitals} timeline={timeline}>
-      {/* ══════════════ BODY: MAIN (tabs) + RESIZE HANDLE + AI PANEL ══════════════ */}
-      <div 
-        className="flex-1 flex flex-col lg:flex-row min-h-0 h-full w-full overflow-y-auto"
-        style={{ "--chat-width": `${chatWidth}px` } as React.CSSProperties}
-      >
+    <div className="min-h-screen bg-slate-950 text-white flex flex-col" style={{ fontFamily: "'Inter', sans-serif" }}>
 
-        {/* ══════ MAIN WORKSPACE ══════ */}
-        <div className="flex-1 flex flex-col min-w-0 w-full lg:w-[calc(100%-var(--chat-width))]" style={{}}>
-          <div className="px-6 pt-4 flex items-center justify-between flex-shrink-0">
-            <button
-              onClick={() => (window.location.href = `/patient/${patientId}`)}
-              className="inline-flex items-center gap-2 text-[#6B7280] hover:text-[#111827] text-sm font-bold uppercase tracking-wider transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" /> Back to Profile
-            </button>
-            <div className="text-xs text-[#6B7280] font-semibold uppercase tracking-wider">
-              Visit ID: <span className="font-mono text-[#111827] font-semibold">{activeVisit?.id?.slice(0, 8) || "..."}</span>
-              <span className="mx-2 text-[#E5E7EB]">|</span>
-              <span className="inline-flex items-center gap-1 text-[#2563EB]"><Clock className="h-3.5 w-3.5" />{formatTimer(secondsElapsed)}</span>
-            </div>
-          </div>
-
-          {/* Patient Header Card — persistent context, always visible regardless of tab */}
-          <div className="mx-3 sm:mx-6 mt-3 sm:mt-4 p-3 sm:p-5 rounded-2xl border border-[#E5E7EB] bg-white shadow-sm flex-shrink-0">
-            <div className="flex flex-col md:flex-row md:items-center gap-4 sm:gap-5">
-              <div className="hidden sm:block flex-shrink-0">
-                <PatientAvatar />
-              </div>
-
-              <div className="space-y-3 flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-xl font-bold tracking-tight text-[#111827]">
-                    {patient?.full_name || "Loading Patient..."}
-                  </h1>
-                  <div className="h-5 w-5 rounded-full bg-blue-100 flex items-center justify-center text-[#2563EB]">
-                    <CheckCircle className="h-4 w-4 fill-current" />
-                  </div>
-
-                  {patient?.allergies && patient.allergies.length > 0 ? (
-                    <div className="flex gap-2">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-red-50 border border-red-100 text-[#DC2626] uppercase">
-                        <ShieldAlert className="h-3.5 w-3.5" />
-                        {patient.allergies[0]} Allergy
-                      </span>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-50 border border-amber-100 text-[#F59E0B] uppercase">
-                        Moderate Risk
-                      </span>
-                    </div>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 border border-emerald-100 text-[#16A34A] uppercase">
-                      No Allergies
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-y-3 gap-x-6 text-sm border-b border-[#E5E7EB] pb-3.5">
-                  <div>
-                    <span className="text-xs text-[#6B7280] font-semibold uppercase tracking-wider block">Patient Reference</span>
-                    <span className="font-mono text-[#111827] font-semibold block mt-0.5">ID: {patient?.id?.slice(0, 8) || "..."}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-[#6B7280] font-semibold uppercase tracking-wider block">Age / Gender</span>
-                    <span className="text-[#111827] font-medium block mt-0.5">
-                      {patient ? `${getAge(patient.date_of_birth)} Yrs, ${patient.gender}` : "..."}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-[#6B7280] font-semibold uppercase tracking-wider block">Blood Group</span>
-                    <span className="text-[#DC2626] font-bold block mt-0.5 inline-flex items-center gap-1">
-                      <Heart className="h-3.5 w-3.5 fill-[#DC2626] stroke-none" />
-                      {patient?.blood_group || "Unknown"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-[#6B7280] font-semibold uppercase tracking-wider block">Insurance Profile</span>
-                    <span className="text-[#111827] font-medium block mt-0.5">Star Health Insurance</span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-1">
-                  {[
-                    { label: "Height", value: "170 cm" },
-                    { label: "Weight", value: vitals.weight ? `${vitals.weight} kg` : "72 kg" },
-                    { label: "BMI Ratio", value: `${(parseFloat(vitals.weight || "72") / 2.89).toFixed(1)} (Normal)` },
-                    { label: "Primary Diagnosis", value: "Acute Tonsillitis" },
-                  ].map((stat, i) => (
-                    <div key={i}>
-                      <span className="text-xs text-[#6B7280] font-bold uppercase tracking-wider block">{stat.label}</span>
-                      <span className="text-sm font-semibold text-[#111827] block mt-0.5">{stat.value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Tab content — scrollable */}
-          <main className="flex-1 px-3 sm:px-6 py-4 sm:py-5 pb-28 lg:pb-6 space-y-4">
-
-            {/* ── TAB: VITALS & VOICE ───────────────────────────────────────── */}
-            {activeTab === "vitals" && (
-              <div className="flex-1 flex flex-col h-full items-stretch justify-center p-2 space-y-6">
-                <div className="flex-1 min-h-[48vh] flex flex-col items-center justify-between p-8 border border-[#E5E7EB] bg-white rounded-2xl shadow-sm text-center">
-                  
-                  {/* Dynamic Voice Dictation Workspace */}
-                  <div className="flex-1 w-full flex flex-col items-center justify-center py-6 max-w-2xl min-h-[30vh]">
-                    {dictationLoading ? (
-                      <div className="flex flex-col items-center justify-center space-y-4">
-                        <Loader2 className="h-12 w-12 text-[#2563EB] animate-spin" />
-                        <span className="text-sm font-bold uppercase tracking-wider text-[#6B7280]">
-                          Analyzing Audio...
-                        </span>
-                      </div>
-                    ) : dictating ? (
-                      <div className="flex flex-col items-center justify-center space-y-6 w-full animate-fade-in">
-                        {/* Live Captioning takes over the entire center space */}
-                        <LiveCaption transcriptStream={{ finalText: finalTranscript, interimText: interimTranscript }} />
-                        
-                        {/* Google Assistant waves */}
-                        <div className="flex items-end gap-[4px] h-6 px-6">
-                          {[...Array(16)].map((_, i) => (
-                            <div
-                              key={i}
-                              className="w-[2px] bg-[#2563EB] rounded-full"
-                              style={{
-                                height: "100%",
-                                animation: `rxwave ${0.4 + (i % 4) * 0.15}s ease-in-out infinite alternate`,
-                                animationDelay: `${i * 0.04}s`,
-                              }}
-                            />
-                          ))}
-                        </div>
-
-                        {/* Smaller stop button underneath the text */}
-                        <button
-                          onClick={stopDictation}
-                          className="h-12 px-6 rounded-full bg-[#DC2626] hover:bg-red-700 text-white flex items-center justify-center gap-2 shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer z-10"
-                        >
-                          <MicOff className="h-4 w-4 text-white animate-pulse" />
-                          <span className="text-[10px] font-bold uppercase tracking-wider">Stop Listening</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center justify-center space-y-4 animate-fade-in">
-                        {/* Big Start Recording Button */}
-                        <button
-                          onClick={startDictation}
-                          className="h-28 w-28 rounded-full bg-[#2563EB] hover:bg-blue-700 text-white flex flex-col items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all cursor-pointer z-10"
-                        >
-                          <Mic className="h-8 w-8 text-white animate-pulse" />
-                          <span className="text-[9px] font-bold uppercase tracking-wider mt-2">
-                            Start Recording
-                          </span>
-                        </button>
-                        <span className="text-[11px] text-[#9CA3AF] font-bold uppercase tracking-wider">
-                          Click to dictate prescription
-                        </span>
-                      </div>
-                    )}
-
-                    {dictationStatus && (
-                      <span className="text-xs bg-blue-50 text-[#2563EB] px-3.5 py-1.5 rounded-full border border-blue-100 font-bold uppercase tracking-wider mt-4">
-                        {dictationStatus}
-                      </span>
-                    )}
-                  </div>
-
-                </div>
-              </div>
-            )}
-
-            {/* ── TAB: PRESCRIPTION ─────────────────────────────────────────── */}
-            {activeTab === "rx" && (
-              <div className="rounded-2xl border border-[#E5E7EB] bg-white shadow-sm overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between flex-wrap gap-3">
-                  <div className="flex items-center gap-2">
-                    <Pill className="h-5 w-5 text-[#2563EB]" />
-                    <h2 className="text-base font-bold text-[#111827]">Prescription Medication Guide</h2>
-                    {medicines.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-50 border border-blue-100 text-[#2563EB]">
-                        {medicines.length} Rows
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    onClick={addMedRow}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] cursor-pointer active:scale-95 transition-all"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>Add Medication</span>
-                  </button>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <datalist id="medicine-suggestions">
-                    {MEDICINES_LIST.map((med) => (
-                      <option key={med} value={med} />
-                    ))}
-                  </datalist>
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="bg-[#F8FAFC] border-b border-[#E5E7EB]">
-                        <th className="px-4 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider w-8">#</th>
-                        <th className="px-3 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider min-w-[160px]">Medication</th>
-                        <th className="px-3 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider w-24">Strength</th>
-                        <th className="px-3 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider w-24">Dosage</th>
-                        <th className="px-3 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider min-w-[130px]">Frequency</th>
-                        <th className="px-3 py-3 text-center text-xs text-[#6B7280] font-bold uppercase tracking-wider w-44">Timing</th>
-                        <th className="px-3 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider w-24">Duration</th>
-                        <th className="px-3 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider min-w-[130px]">Instructions</th>
-                        <th className="px-3 py-3 text-left text-xs text-[#6B7280] font-bold uppercase tracking-wider w-40">Safety</th>
-                        <th className="px-4 py-3 text-center w-10"></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {medicines.length === 0 ? (
-                        <tr>
-                          <td colSpan={10} className="px-4 py-16 text-center">
-                            <div className="flex flex-col items-center gap-3">
-                              <div className="p-4 rounded-full bg-[#F8FAFC] border border-[#E5E7EB]">
-                                <Pill className="h-8 w-8 text-[#6B7280]" />
-                              </div>
-                              <div>
-                                <p className="text-[#111827] text-sm font-bold">Prescription Guide is Empty</p>
-                                <p className="text-sm text-[#6B7280] mt-1 font-normal">
-                                  Dictate notes on the Vitals & Voice tab or click "Add Medication" to start.
-                                </p>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      ) : (
-                        medicines.map((med, idx) => {
-                          const safetyInfo = checkMedicineSafety(med.name);
-                          const freqVals = parseFrequency(med.frequency);
-
-                          return (
-                            <tr key={idx} className="border-b border-[#E5E7EB] hover:bg-slate-50 group transition-colors bg-white">
-                              <td className="px-4 py-2 text-[#6B7280] font-bold text-center font-mono">{idx + 1}</td>
-                              <td className="px-2 py-2">
-                                <input
-                                  type="text"
-                                  list="medicine-suggestions"
-                                  value={med.name ?? ""}
-                                  placeholder="Amoxicillin"
-                                  onFocus={() => {
-                                    setActiveEditIndex(idx);
-                                    setActiveEditName(med.name ?? "");
-                                  }}
-                                  onBlur={() => setTimeout(() => setActiveEditIndex(null), 250)}
-                                  onChange={(e) => {
-                                    handleMedChange(idx, "name", e.target.value);
-                                    setActiveEditName(e.target.value);
-                                  }}
-                                  className="w-full bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm font-semibold text-[#111827] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-all"
-                                />
-                                {(() => {
-                                  const searchVal = activeEditIndex === idx ? debouncedEditName : (med.name ?? "");
-                                  const suggestion = getMedicineSuggestion(searchVal);
-                                  if (suggestion && suggestion.toLowerCase() !== (med.name ?? "").toLowerCase()) {
-                                    return (
-                                      <div className="mt-1.5 px-2 py-1 bg-amber-50 border border-amber-100 rounded-lg text-[10px] text-amber-700 font-semibold flex items-center gap-1.5">
-                                        <span>Did you mean:</span>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            handleMedChange(idx, "name", suggestion);
-                                            setActiveEditName(suggestion);
-                                          }}
-                                          className="underline cursor-pointer hover:text-amber-900 font-bold px-1.5 py-0.5 bg-white border border-amber-200 rounded shadow-sm hover:bg-slate-50 transition-all"
-                                        >
-                                          {suggestion}
-                                        </button>
-                                      </div>
-                                    );
-                                  }
-                                  return null;
-                                })()}
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  type="text"
-                                  value={med.strength ?? ""}
-                                  placeholder="250 mg"
-                                  onChange={(e) => handleMedChange(idx, "strength", e.target.value)}
-                                  className="w-full bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm text-[#111827] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-all"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  type="text"
-                                  value={med.warnings ?? ""}
-                                  placeholder="1 Tablet"
-                                  onChange={(e) => handleMedChange(idx, "warnings", e.target.value)}
-                                  className="w-full bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm text-[#111827] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-all"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  type="text"
-                                  placeholder="3 times daily"
-                                  value={
-                                    med.frequency && !med.frequency.includes("-")
-                                      ? med.frequency
-                                      : `${[freqVals.morn, freqVals.aft, freqVals.night].filter(Boolean).length} time(s) daily`
-                                  }
-                                  onChange={(e) => handleMedChange(idx, "frequency", e.target.value)}
-                                  className="w-full bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm text-[#111827] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-all"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <div className="flex items-center justify-center gap-3">
-                                  {[
-                                    { label: "Morn", val: freqVals.morn, keyName: "morn" },
-                                    { label: "Aft", val: freqVals.aft, keyName: "aft" },
-                                    { label: "Night", val: freqVals.night, keyName: "night" },
-                                  ].map((t) => (
-                                    <label key={t.label} className="flex items-center gap-1 cursor-pointer select-none text-xs font-bold uppercase text-[#6B7280] hover:text-[#111827]">
-                                      <input
-                                        type="checkbox"
-                                        checked={t.val}
-                                        onChange={(e) => {
-                                          const newVals = { ...freqVals, [t.keyName]: e.target.checked };
-                                          handleMedChange(idx, "frequency", formatFrequency(newVals.morn, newVals.aft, newVals.night));
-                                        }}
-                                        className="h-4 w-4 rounded border-[#E5E7EB] text-[#2563EB] focus:ring-1 focus:ring-[#2563EB] cursor-pointer accent-[#2563EB]"
-                                      />
-                                      <span>{t.label}</span>
-                                    </label>
-                                  ))}
-                                </div>
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  type="text"
-                                  value={med.duration ?? ""}
-                                  placeholder="7 days"
-                                  onChange={(e) => handleMedChange(idx, "duration", e.target.value)}
-                                  className="w-full bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm text-[#111827] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-all"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  type="text"
-                                  value={med.instructions ?? ""}
-                                  placeholder="After meals"
-                                  onChange={(e) => handleMedChange(idx, "instructions", e.target.value)}
-                                  className="w-full bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm text-[#111827] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-all"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                {safetyInfo.safe ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-bold bg-emerald-50 border border-emerald-100 text-[#16A34A] uppercase tracking-wider">
-                                    <ShieldCheck className="h-3.5 w-3.5" />
-                                    {safetyInfo.message}
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-bold bg-red-50 border border-red-100 text-[#DC2626] uppercase tracking-wider animate-pulse">
-                                    <ShieldAlert className="h-3.5 w-3.5" />
-                                    {safetyInfo.message}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-4 py-2 text-center">
-                                <button
-                                  onClick={() => removeMedRow(idx)}
-                                  className="p-2 rounded-lg text-[#6B7280] hover:text-[#DC2626] hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-all cursor-pointer border border-transparent hover:border-red-100"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* ── TAB: TRENDS & LABS ────────────────────────────────────────── */}
-            {activeTab === "history" && (
-              <div className="space-y-6 w-full text-[#111827]">
-                
-                {/* 1. Full-Width Vitals Trend Section */}
-                <div className="p-5 rounded-2xl border border-[#E5E7EB] bg-white shadow-sm space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E5E7EB] pb-3">
-                    <div className="flex items-center gap-2">
-                      <Activity className="h-5 w-5 text-[#2563EB]" />
-                      <div>
-                        <h3 className="text-base font-bold text-[#111827]">Vitals Historical Trend</h3>
-                        <p className="text-xs text-[#6B7280]">Select a vital parameter and range to track patient health timeline.</p>
-                      </div>
-                    </div>
-                    
-                    {/* Range Selector */}
-                    <div className="flex bg-[#F1F5F9] p-0.5 rounded-xl text-xs font-semibold self-start sm:self-center">
-                      {[
-                        { label: "7d", id: "7d" },
-                        { label: "30d", id: "30d" },
-                        { label: "90d", id: "90d" },
-                        { label: "All", id: "all" }
-                      ].map((r) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => setSelectedRange(r.id)}
-                          className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                            selectedRange === r.id
-                              ? "bg-white shadow-sm text-[#111827] font-bold"
-                              : "text-[#6B7280] hover:text-[#111827]"
-                          }`}
-                        >
-                          {r.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Vitals Tab Switcher */}
-                  <div className="flex flex-wrap gap-2 border-b border-[#F1F5F9] pb-3">
-                    {[
-                      { label: "Heart Rate", id: "heart_rate" },
-                      { label: "Blood Pressure", id: "blood_pressure" },
-                      { label: "Body Temp", id: "body_temperature" },
-                      { label: "Oxygen SpO₂", id: "oxygen" },
-                      { label: "Weight", id: "weight" },
-                      { label: "BMI", id: "bmi" }
-                    ].map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setSelectedMetric(m.id)}
-                        className={`px-3 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                          selectedMetric === m.id
-                            ? "bg-blue-50 border-[#2563EB] text-[#2563EB]"
-                            : "bg-white border-[#E5E7EB] text-[#6B7280] hover:text-[#111827] hover:border-[#D1D5DB]"
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Chart Content Area */}
-                  <div className="min-h-[280px] flex items-center justify-center">
-                    {isVitalsLoading ? (
-                      <div className="flex items-center gap-2">
-                        <Loader2 className="h-5 w-5 text-[#2563EB] animate-spin" />
-                        <span className="text-sm font-semibold text-[#6B7280]">Loading history...</span>
-                      </div>
-                    ) : vitalsHistory && vitalsHistory.length >= 3 ? (
-                      <div className="w-full">
-                        <TimeSeriesChart data={vitalsHistory} metric={selectedMetric} />
-                      </div>
-                    ) : (
-                      // Fallback Table View
-                      <div className="w-full space-y-3">
-                        <div className="text-center p-4 bg-[#F8FAFC] border border-[#E5E7EB] rounded-2xl max-w-md mx-auto">
-                          <Info className="h-5 w-5 text-[#6B7280] mx-auto mb-2" />
-                          <p className="text-xs font-bold text-[#111827]">Insufficient History for Charting</p>
-                          <p className="text-[11px] text-[#6B7280] mt-1 font-normal">
-                            At least 3 data points are required to plot a trend line. Showing raw records table.
-                          </p>
-                        </div>
-                        
-                        {vitalsHistory && vitalsHistory.length > 0 && (
-                          <div className="overflow-hidden border border-[#E5E7EB] rounded-2xl bg-white">
-                            <table className="w-full text-xs text-left">
-                              <thead className="bg-[#F8FAFC] border-b border-[#E5E7EB] text-[#6B7280] font-bold uppercase tracking-wider">
-                                <tr>
-                                  <th className="px-4 py-2.5">Date & Time</th>
-                                  {selectedMetric === "blood_pressure" ? (
-                                    <>
-                                      <th className="px-4 py-2.5">Systolic (mmHg)</th>
-                                      <th className="px-4 py-2.5">Diastolic (mmHg)</th>
-                                    </>
-                                  ) : (
-                                    <th className="px-4 py-2.5">Value</th>
-                                  )}
-                                  <th className="px-4 py-2.5">Status</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#E5E7EB] text-[#111827] font-semibold">
-                                {vitalsHistory.map((item: any, idx: number) => {
-                                  let status = "Normal";
-                                  if (selectedMetric === "heart_rate") {
-                                    status = item.value < 60 || item.value > 100 ? "Out of Range" : "Normal";
-                                  } else if (selectedMetric === "blood_pressure") {
-                                    status = (item.systolic < 90 || item.systolic > 120 || item.diastolic < 60 || item.diastolic > 80) ? "Out of Range" : "Normal";
-                                  } else if (selectedMetric === "body_temperature") {
-                                    status = item.value < 97.0 || item.value > 99.0 ? "Out of Range" : "Normal";
-                                  } else if (selectedMetric === "oxygen") {
-                                    status = item.value < 95 ? "Low" : "Normal";
-                                  } else if (selectedMetric === "bmi") {
-                                    status = item.value < 18.5 || item.value > 24.9 ? "Out of Range" : "Normal";
-                                  }
-                                  
-                                  return (
-                                    <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                                      <td className="px-4 py-2.5 font-normal text-[#6B7280]">
-                                        {new Date(item.timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                                      </td>
-                                      {selectedMetric === "blood_pressure" ? (
-                                        <>
-                                          <td className="px-4 py-2.5">{item.systolic}</td>
-                                          <td className="px-4 py-2.5">{item.diastolic}</td>
-                                        </>
-                                      ) : (
-                                        <td className="px-4 py-2.5">{item.value} {getUnit(selectedMetric)}</td>
-                                      )}
-                                      <td className="px-4 py-2.5">
-                                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${
-                                          status === "Normal"
-                                            ? "bg-emerald-50 border border-emerald-200 text-[#16A34A]"
-                                            : "bg-red-50 border border-red-200 text-red-600"
-                                        }`}>
-                                          {status}
-                                        </span>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. Full-Width Lab History Section */}
-                <div className="p-5 rounded-2xl border border-[#E5E7EB] bg-white shadow-sm space-y-4">
-                  <div className="flex items-center gap-2 border-b border-[#E5E7EB] pb-3">
-                    <FileText className="h-5 w-5 text-[#2563EB]" />
-                    <div>
-                      <h3 className="text-base font-bold text-[#111827]">Recent Lab Records</h3>
-                      <p className="text-xs text-[#6B7280]">Click any lab row to expand and view historical values and progress deltas.</p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    {(trends?.labs || []).map((lab: any, i: number) => {
-                      const cleanName = lab.test.split(" (")[0];
-                      const isExpanded = expandedLab === cleanName;
-
-                      return (
-                        <div key={i} className="border border-[#E5E7EB] rounded-2xl overflow-hidden bg-[#F8FAFC]/50 hover:bg-[#F8FAFC] transition-all">
-                          <button
-                            type="button"
-                            onClick={() => setExpandedLab(isExpanded ? null : cleanName)}
-                            className="w-full flex items-center justify-between p-3.5 text-left text-xs font-semibold cursor-pointer"
-                          >
-                            <div className="flex items-center gap-3">
-                              {isExpanded ? <ChevronDown className="h-4 w-4 text-[#6B7280]" /> : <ChevronRight className="h-4 w-4 text-[#6B7280]" />}
-                              <div className="min-w-0">
-                                <p className="font-bold text-sm text-[#111827] truncate">{lab.test}</p>
-                                <p className="text-[10px] text-[#6B7280] mt-0.5">Latest: {lab.date}</p>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {!isExpanded && (
-                                <span className="text-[10px] text-[#6B7280] italic">Click to view trend</span>
-                              )}
-                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
-                                lab.status === "High"
-                                  ? "bg-red-50 border border-red-200 text-red-600"
-                                  : lab.status === "Low"
-                                  ? "bg-blue-50 border border-blue-200 text-blue-600"
-                                  : "bg-emerald-50 border border-emerald-250 text-[#16A34A]"
-                              }`}>
-                                {lab.status}
-                              </span>
-                            </div>
-                          </button>
-
-                          {/* Expanded Lab History Area */}
-                          {isExpanded && (
-                            <div className="p-4 bg-white border-t border-[#E5E7EB] space-y-4">
-                              {isLabHistoryLoading ? (
-                                <div className="flex items-center gap-2 justify-center py-4">
-                                  <Loader2 className="h-4 w-4 text-[#2563EB] animate-spin" />
-                                  <span className="text-xs font-semibold text-[#6B7280]">Loading history...</span>
-                                </div>
-                              ) : (
-                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-                                  {/* Lab Chart */}
-                                  <div className="space-y-2">
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-xs font-bold text-[#111827]">Trend Chart</span>
-                                      {getDeltaIndicator(labHistory)}
-                                    </div>
-                                    <div className="p-2 border border-[#E5E7EB] rounded-2xl bg-[#F8FAFC]/30">
-                                      <TimeSeriesChart data={labHistory} metric="lab" height={200} />
-                                    </div>
-                                  </div>
-
-                                  {/* Lab History Table */}
-                                  <div className="space-y-2">
-                                    <span className="text-xs font-bold text-[#111827] block">Measurement Logs</span>
-                                    <div className="overflow-hidden border border-[#E5E7EB] rounded-2xl bg-white text-xs">
-                                      <table className="w-full text-left">
-                                        <thead className="bg-[#F8FAFC] border-b border-[#E5E7EB] text-[#6B7280] font-bold uppercase tracking-wider">
-                                          <tr>
-                                            <th className="px-3 py-2">Date & Time</th>
-                                            <th className="px-3 py-2">Value</th>
-                                            <th className="px-3 py-2">Status</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-[#E5E7EB] text-[#111827] font-semibold">
-                                          {labHistory.map((h: any, idx: number) => (
-                                            <tr key={idx} className="hover:bg-slate-55 transition-colors">
-                                              <td className="px-3 py-2 font-normal text-[#6B7280]">
-                                                {new Date(h.timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                                              </td>
-                                              <td className="px-3 py-2">{h.display_value}</td>
-                                              <td className="px-3 py-2">
-                                                <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${
-                                                  h.status === "High"
-                                                    ? "bg-red-50 border border-red-200 text-red-600"
-                                                    : h.status === "Low"
-                                                    ? "bg-blue-50 border border-blue-200 text-blue-600"
-                                                    : "bg-emerald-50 border border-emerald-250 text-[#16A34A]"
-                                                }`}>
-                                                  {h.status}
-                                                </span>
-                                              </td>
-                                            </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-              </div>
-            )}
-          </main>
-
-          {/* ── Mobile Bottom Tab Bar (hidden on lg+) ── */}
-          <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E7EB] flex items-stretch h-14 safe-pb">
-            {([
-              { label: "Dictation",   tabId: "vitals",   icon: Mic },
-              { label: "Medications", tabId: "rx",        icon: Pill },
-              { label: "Labs",        tabId: "history",   icon: History },
-            ] as { label: string; tabId: Tab; icon: React.FC<{className?: string}> }[]).map(({ label, tabId, icon: Icon }) => (
-              <button
-                key={tabId}
-                onClick={() => handleTabChange(tabId)}
-                className={`flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors min-h-[44px] cursor-pointer ${
-                  activeTab === tabId
-                    ? "text-[#2563EB] border-t-2 border-[#2563EB] -mt-px bg-blue-50/50"
-                    : "text-[#6B7280] hover:text-[#111827]"
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span>{label}</span>
-              </button>
-            ))}
-            {/* AI Agent toggle tab */}
-            <button
-              onClick={() => setAiSheetOpen(true)}
-              className="flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold text-[#6B7280] hover:text-[#2563EB] transition-colors min-h-[44px] cursor-pointer relative"
-            >
-              <Brain className="h-5 w-5" />
-              <span>AI Agent</span>
-              {agentRunning && (
-                <span className="absolute top-2 right-[18%] h-2 w-2 rounded-full bg-[#2563EB] animate-pulse" />
-              )}
-            </button>
-          </nav>
-
-          {/* Sticky Bottom Actions Bar */}
-          <footer className="border-t border-[#E5E7EB] bg-white px-3 sm:px-6 py-2 sm:h-16 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 flex-shrink-0">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handlePrint}
-                disabled={printLoading}
-                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-white hover:bg-slate-50 border border-[#E5E7EB] rounded-xl text-xs font-bold text-slate-700 cursor-pointer active:scale-95 transition-all disabled:opacity-55 shadow-sm"
-              >
-                {printLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5 text-[#2563EB]" />}
-                <span>Preview PDF</span>
-              </button>
-              <button
-                onClick={handleSaveDraft}
-                disabled={saving}
-                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-white hover:bg-slate-50 border border-[#E5E7EB] rounded-xl text-xs font-bold text-slate-700 cursor-pointer active:scale-95 transition-all disabled:opacity-55 shadow-sm"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-[#16A34A]" />
-                <span>Save Draft</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handleFinalize}
-                disabled={saving}
-                className="inline-flex items-center gap-2 px-6 py-2.5 min-h-[44px] bg-[#2563EB] hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer active:scale-95 transition-all shadow-sm disabled:opacity-55"
-              >
-                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
-                <span>Finalize Prescription</span>
-              </button>
-
-              <button
-                onClick={handlePrint}
-                disabled={printLoading}
-                className="p-2 hover:bg-slate-55 bg-white border border-[#E5E7EB] rounded-xl text-slate-500 hover:text-slate-900 cursor-pointer active:scale-95 transition-all hidden sm:block shadow-sm"
-              >
-                <Printer className="h-4 w-4" />
-              </button>
-              <button className="p-2 hover:bg-slate-55 bg-white border border-[#E5E7EB] rounded-xl text-slate-500 hover:text-slate-900 cursor-pointer active:scale-95 transition-all hidden sm:block shadow-sm">
-                <RefreshCw className="h-4 w-4" />
-              </button>
-              <button className="p-2 hover:bg-slate-55 bg-white border border-[#E5E7EB] rounded-xl text-slate-500 hover:text-slate-900 cursor-pointer active:scale-95 transition-all shadow-sm">
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
-            </div>
-          </footer>
+      {/* ── Toast ──────────────────────────────────────────────────────────── */}
+      {toast && (
+        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-3 rounded-xl text-sm font-semibold shadow-2xl transition-all
+          ${toast.type === "error" ? "bg-red-600 text-white" : toast.type === "success" ? "bg-emerald-600 text-white" : "bg-blue-600 text-white"}`}>
+          {toast.msg}
         </div>
+      )}
 
-        {/* ══════ COL-RESIZE HANDLE ══════ */}
-        <div
-          onMouseDown={startResize}
-          className="hidden lg:block w-1.5 hover:w-2 bg-[#E5E7EB] hover:bg-[#2563EB] cursor-col-resize flex-shrink-0 transition-all duration-150 relative z-30"
-          title="Drag to resize RAG Clinical Assistant"
-        >
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white border border-[#E5E7EB] rounded-md p-1 shadow-sm pointer-events-none text-[#6B7280]">
-            <GripVertical className="h-4.5 w-4.5" />
-          </div>
+      {/* ── Allergy Alert Banner ────────────────────────────────────────────── */}
+      {hasConflict && (
+        <div className="bg-red-600 text-white px-4 py-3 flex items-center gap-2 text-sm font-bold animate-pulse">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>ALLERGY CONFLICT DETECTED — Review prescription before printing</span>
         </div>
+      )}
 
-        {/* ══════ AI CLINICAL AGENT PANEL ══════ */}
-
-        {/* Mobile backdrop for AI slide-up sheet */}
-        {aiSheetOpen && (
-          <div
-            onClick={() => setAiSheetOpen(false)}
-            className="fixed inset-0 bg-black/40 z-30 lg:hidden"
-            aria-hidden="true"
-          />
+      {/* ── Header ─────────────────────────────────────────────────────────── */}
+      <header className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center gap-3 sticky top-0 z-40">
+        <button onClick={() => router.push("/doctor")}
+          className="p-2 rounded-xl hover:bg-slate-800 transition-colors text-slate-400 hover:text-white">
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+        <div className="flex-1 min-w-0">
+          <h1 className="font-bold text-white text-base truncate">{patient?.full_name || "Patient"}</h1>
+          <p className="text-xs text-slate-400">
+            {patient?.blood_group && <span className="text-red-400 font-bold mr-2">🩸 {patient.blood_group}</span>}
+            {allergyList.length > 0 && (
+              <span className="text-amber-400 font-semibold">
+                ⚠️ Allergies: {allergyList.slice(0, 2).join(", ")}{allergyList.length > 2 ? ` +${allergyList.length - 2}` : ""}
+              </span>
+            )}
+          </p>
+        </div>
+        {/* Medicine count badge */}
+        {medicines.length > 0 && (
+          <button onClick={() => setShowRxPanel(!showRxPanel)}
+            className="relative flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 px-3 py-2 rounded-xl text-xs font-bold transition-colors">
+            <Pill className="h-3.5 w-3.5" />
+            <span>{medicines.length} Rx</span>
+            {hasConflict && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-red-500 rounded-full" />}
+          </button>
         )}
+      </header>
 
-        <div className={`
-          flex-shrink-0 flex flex-col bg-white overflow-hidden
-          border-t border-[#E5E7EB] lg:border-t-0 lg:border-l
-          lg:relative lg:h-full lg:w-[var(--chat-width)] lg:translate-y-0
-          fixed inset-x-0 bottom-0 z-40 lg:z-auto
-          transition-transform duration-300 ease-out
-          ${aiSheetOpen ? "translate-y-0" : "translate-y-full lg:translate-y-0"}
-          max-h-[85vh] lg:max-h-full rounded-t-2xl lg:rounded-none shadow-2xl lg:shadow-none
-        `}>
-          <div className="flex-1 flex flex-col min-h-0 bg-white">
+      {/* ── Main layout: Desktop = 3 cols, Mobile = stacked ─────────────────── */}
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
 
-            {/* ── Header ── */}
-            <div className="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between bg-gradient-to-r from-[#EFF6FF] to-[#F8FAFC] flex-shrink-0">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-[#2563EB] shadow-sm">
-                  <Brain className="h-3.5 w-3.5 text-white" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-[#111827] block leading-tight">AI Clinical Agent</span>
-                  <span className="text-[9px] text-[#6B7280] font-medium">Multi-tool · RAG · Safety-aware</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {/* Mobile close handle for AI sheet */}
-                <button
-                  onClick={() => setAiSheetOpen(false)}
-                  className="lg:hidden p-1.5 rounded-lg hover:bg-slate-100 text-[#6B7280] cursor-pointer"
-                  aria-label="Close AI panel"
-                >
-                  <ChevronDown className="h-4 w-4" />
-                </button>
-                {agentRunning && (
-                  <span className="flex items-center gap-1 text-[9px] text-[#2563EB] font-bold bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-full">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB] animate-pulse inline-block" />
-                    RUNNING
+        {/* ────── LEFT: Patient Card (desktop sidebar / mobile strip) ─────── */}
+        <div className="lg:w-72 lg:min-h-0 lg:border-r border-slate-800 bg-slate-900
+                        lg:overflow-y-auto
+                        hidden lg:flex lg:flex-col p-4 gap-4">
+          <PatientCard patient={patient} />
+
+          {/* Chief Complaint */}
+          <div>
+            <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-2">
+              Chief Complaint
+            </label>
+            <textarea
+              value={chiefComplaint}
+              onChange={(e) => setChiefComplaint(e.target.value)}
+              placeholder="e.g. Fever, cough for 3 days"
+              rows={3}
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white
+                         placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500
+                         resize-none transition-colors"
+            />
+          </div>
+
+          {/* Allergy panel */}
+          {allergyList.length > 0 && (
+            <div className="bg-amber-950/40 border border-amber-800/50 rounded-xl p-3">
+              <p className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2 flex items-center gap-1">
+                <AlertTriangle className="h-3 w-3" /> Known Allergies
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {allergyList.map((a) => (
+                  <span key={a} className="px-2 py-1 bg-amber-900/60 text-amber-300 text-xs rounded-lg font-medium">
+                    {a}
                   </span>
-                )}
-                <Maximize2
-                  onClick={() => window.open(`/patient/${patientId}/chat?visitId=${activeVisit?.id || ""}`, "_blank")}
-                  className="h-3.5 w-3.5 text-[#6B7280] hover:text-[#111827] cursor-pointer transition-colors"
-                />
-              </div>
-            </div>
-
-            {/* ── Messages ── */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-4 bg-[#F8FAFC]/30 min-h-0">
-              {agentMessages.map((msg) => (
-                <AgentMessageBubble
-                  key={msg.id}
-                  msg={msg}
-                  seenFirst={seenFirstAgentAnswer}
-                  onCopy={copyMessage}
-                  onResend={() => msg.text && sendAgentMessage(msg.text)}
-                  onAddMed={addSuggestedMedicine}
-                />
-              ))}
-              <div ref={ragEndRef} />
-            </div>
-
-            {/* ── Quick Actions ── */}
-            <div className="px-3 py-2 border-t border-[#E5E7EB] bg-white flex-shrink-0">
-              <span className="text-[8px] font-bold text-[#6B7280] uppercase tracking-widest block mb-1.5">Quick Agent Queries</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {[
-                  { label: "📋 Summarize History", q: "Summarize this patient's complete medical history, allergies, recent visits and current medications." },
-                  { label: "🔬 Review Allergies",  q: "What allergies does this patient have? Are there any current medications that conflict?" },
-                  { label: "💊 Suggest Medicines", q: "Suggest safe non-penicillin alternatives for acute tonsillitis given this patient's allergy profile." },
-                  { label: "⚠️ Drug Safety Check", q: "Check if Amoxicillin is safe to prescribe for this patient given their declared allergies." },
-                ].map((btn) => (
-                  <button
-                    key={btn.label}
-                    onClick={() => sendAgentMessage(btn.q)}
-                    disabled={agentRunning}
-                    className="py-1.5 px-2 bg-[#F8FAFC] hover:bg-blue-50 border border-[#E5E7EB] hover:border-blue-200 text-[#6B7280] hover:text-[#2563EB] rounded-lg text-[9px] font-semibold transition-all text-left cursor-pointer active:scale-95 disabled:opacity-40 leading-tight"
-                  >
-                    {btn.label}
-                  </button>
                 ))}
               </div>
             </div>
-
-            {/* ── Input ── */}
-            <form onSubmit={handleAgentSubmit} className="flex gap-2 p-3 border-t border-[#E5E7EB] bg-white flex-shrink-0 items-center">
-              <div className="relative flex-1 flex items-center">
-                <input
-                  type="text"
-                  value={agentInput}
-                  onChange={(e) => setAgentInput(e.target.value)}
-                  placeholder={chatbotLoading ? "Transcribing voice..." : "Ask the clinical agent…"}
-                  disabled={agentRunning || chatbotDictating || chatbotLoading}
-                  className="w-full pl-3 pr-9 py-2 rounded-xl text-xs bg-[#F8FAFC] border border-[#E5E7EB] text-[#111827] placeholder-[#9CA3AF] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] transition-colors disabled:opacity-60"
-                />
-                <button
-                  type="button"
-                  onClick={toggleChatbotDictation}
-                  disabled={agentRunning || chatbotLoading}
-                  className={`absolute right-2.5 p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg transition-all cursor-pointer ${
-                    chatbotDictating
-                      ? "text-[#DC2626] bg-red-50 animate-pulse hover:bg-red-100"
-                      : "text-[#6B7280] hover:text-[#111827] hover:bg-slate-100"
-                  }`}
-                  title={chatbotLoading ? "Transcribing" : chatbotDictating ? "Stop Voice Input" : "Start Voice Input"}
-                >
-                  {chatbotLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2563EB]" />
-                  ) : chatbotDictating ? (
-                    <MicOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Mic className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-              {agentRunning ? (
-                <button
-                  type="button"
-                  onClick={stopAgent}
-                  title="Stop agent"
-                  className="relative flex items-center gap-1.5 pl-2.5 pr-3 py-2 bg-[#DC2626] hover:bg-red-700 active:scale-95 rounded-xl text-white text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer shadow-md overflow-hidden"
-                >
-                  {/* Pulsing ring behind button */}
-                  <span className="absolute inset-0 rounded-xl bg-red-400 animate-ping opacity-20 pointer-events-none" />
-                  <Square className="h-3.5 w-3.5 fill-white shrink-0" />
-                  <span>Stop</span>
-                </button>
-              ) : (
-                <button type="submit" disabled={!agentInput.trim() || chatbotDictating || chatbotLoading}
-                  className="p-2 bg-[#2563EB] hover:bg-blue-700 rounded-xl text-white transition-all cursor-pointer active:scale-95 disabled:opacity-40 flex items-center justify-center shadow-sm">
-                  <Send className="h-4 w-4" />
-                </button>
-              )}
-            </form>
-          </div>
+          )}
         </div>
 
+        {/* ────── CENTER: Voice Console ────────────────────────────────────── */}
+        <div className="flex-1 flex flex-col items-center justify-between lg:justify-center
+                        px-4 py-6 gap-6 overflow-y-auto">
+
+          {/* Mobile: Patient info strip */}
+          <div className="lg:hidden w-full">
+            <div className="bg-slate-900 rounded-2xl p-4 border border-slate-800">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <p className="font-bold text-white">{patient?.full_name}</p>
+                  <p className="text-xs text-slate-400">
+                    {patient?.date_of_birth ? `DOB: ${patient.date_of_birth}` : ""}
+                    {patient?.blood_group ? ` · 🩸 ${patient.blood_group}` : ""}
+                  </p>
+                </div>
+                {allergyList.length > 0 && (
+                  <div className="flex items-center gap-1 bg-amber-900/50 border border-amber-700/50 rounded-lg px-2 py-1">
+                    <AlertTriangle className="h-3 w-3 text-amber-400" />
+                    <span className="text-xs text-amber-400 font-bold">{allergyList.length} allergy</span>
+                  </div>
+                )}
+              </div>
+              {/* Mobile chief complaint */}
+              <textarea
+                value={chiefComplaint}
+                onChange={(e) => setChiefComplaint(e.target.value)}
+                placeholder="Chief complaint..."
+                rows={2}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white
+                           placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none transition-colors"
+              />
+            </div>
+          </div>
+
+          {/* Voice status display */}
+          <div className="w-full max-w-lg">
+            <LiveCaption transcriptStream={liveTranscript} />
+          </div>
+
+          {/* ── THE MIC BUTTON — biggest element on screen ────────────────── */}
+          <div className="flex flex-col items-center gap-4">
+            {/* Outer glow ring when recording */}
+            <div className={`relative rounded-full transition-all duration-300
+              ${recordingState === "recording" ? "shadow-[0_0_60px_20px_rgba(239,68,68,0.3)]" : ""}`}>
+              <button
+                id="mic-button"
+                onPointerDown={recordingState === "idle" || recordingState === "done" ? startRecording : undefined}
+                onPointerUp={recordingState === "recording" ? stopRecording : undefined}
+                onPointerLeave={recordingState === "recording" ? stopRecording : undefined}
+                onClick={recordingState === "recording" ? stopRecording : undefined}
+                disabled={recordingState === "processing" || isParsing}
+                className={`
+                  relative w-28 h-28 rounded-full flex items-center justify-center
+                  transition-all duration-200 active:scale-95 select-none touch-none
+                  shadow-2xl
+                  ${recordingState === "recording"
+                    ? "bg-red-600 hover:bg-red-500 scale-110"
+                    : recordingState === "processing" || isParsing
+                      ? "bg-slate-700 cursor-not-allowed"
+                      : "bg-blue-600 hover:bg-blue-500 cursor-pointer"}
+                `}>
+                {recordingState === "processing" || isParsing ? (
+                  <Loader2 className="h-10 w-10 animate-spin text-white" />
+                ) : recordingState === "recording" ? (
+                  <Square className="h-10 w-10 text-white fill-white" />
+                ) : (
+                  <Mic className="h-10 w-10 text-white" />
+                )}
+
+                {/* Pulse rings when recording */}
+                {recordingState === "recording" && (
+                  <>
+                    <span className="absolute inset-0 rounded-full bg-red-500 opacity-40 animate-ping" />
+                    <span className="absolute -inset-3 rounded-full border-2 border-red-500/40 animate-ping" style={{ animationDelay: "0.3s" }} />
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="text-center">
+              <p className="text-white font-bold text-base">
+                {recordingState === "idle" && "Tap to start dictation"}
+                {recordingState === "recording" && "Recording... tap to stop"}
+                {recordingState === "processing" && "Transcribing speech..."}
+                {isParsing && "Parsing medicines..."}
+                {recordingState === "done" && !isParsing && "Done! Review below"}
+              </p>
+              <p className="text-slate-500 text-xs mt-1">
+                {recordingState === "idle" && "Speak naturally — 'Amoxicillin 500mg twice daily for 5 days'"}
+                {recordingState === "recording" && "Speak clearly — medicines, dosage, duration"}
+                {recordingState === "done" && !isParsing && transcript && (
+                  <span className="text-slate-400">{transcript.length > 80 ? transcript.slice(0, 80) + "…" : transcript}</span>
+                )}
+              </p>
+            </div>
+          </div>
+
+          {/* Action buttons (below mic) */}
+          <div className="flex flex-wrap gap-3 justify-center w-full max-w-sm">
+            {transcript && (
+              <button
+                onClick={() => parseTranscript(transcript)}
+                disabled={isParsing}
+                className="flex items-center gap-2 bg-violet-600 hover:bg-violet-500 px-4 py-3 rounded-xl text-sm font-bold transition-colors disabled:opacity-50">
+                <Sparkles className="h-4 w-4" />
+                Re-parse
+              </button>
+            )}
+            <button
+              onClick={addMedicine}
+              className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 px-4 py-3 rounded-xl text-sm font-bold transition-colors">
+              <Plus className="h-4 w-4" />
+              Add Medicine
+            </button>
+            {medicines.length > 0 && (
+              <button
+                onClick={generatePDF}
+                disabled={isGeneratingPDF}
+                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 px-4 py-3 rounded-xl text-sm font-bold transition-colors disabled:opacity-50">
+                {isGeneratingPDF ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
+                {isGeneratingPDF ? "Generating..." : "Generate PDF"}
+              </button>
+            )}
+          </div>
+
+          {/* PDF ready — download / share */}
+          {pdfBlob && (
+            <div className="w-full max-w-sm bg-emerald-950/50 border border-emerald-800/60 rounded-2xl p-4 flex flex-col gap-3">
+              <div className="flex items-center gap-2">
+                <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0" />
+                <span className="text-emerald-400 font-bold text-sm">Prescription ready</span>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={downloadPDF}
+                  className="flex-1 flex items-center justify-center gap-2 bg-emerald-700 hover:bg-emerald-600 py-3 rounded-xl text-sm font-bold transition-colors">
+                  <Printer className="h-4 w-4" />
+                  Download
+                </button>
+                <button onClick={sharePDF}
+                  className="flex-1 flex items-center justify-center gap-2 bg-blue-700 hover:bg-blue-600 py-3 rounded-xl text-sm font-bold transition-colors">
+                  <Share2 className="h-4 w-4" />
+                  Share
+                </button>
+              </div>
+              <button onClick={saveAndComplete} disabled={isSaving}
+                className="flex items-center justify-center gap-2 bg-slate-700 hover:bg-slate-600 py-2.5 rounded-xl text-sm font-bold transition-colors disabled:opacity-50">
+                {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
+                Save & Complete Visit
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* ────── RIGHT: Rx Preview (desktop sidebar / mobile bottom sheet) ─ */}
+        {/* Desktop */}
+        <div className="hidden lg:flex lg:flex-col lg:w-96 border-l border-slate-800 bg-slate-900 overflow-y-auto">
+          <RxPanel
+            medicines={medicines}
+            allergyStatuses={allergyStatuses}
+            onUpdate={updateMedicine}
+            onRemove={removeMedicine}
+            onAdd={addMedicine}
+          />
+        </div>
+
+        {/* Mobile bottom sheet */}
+        <div className={`lg:hidden fixed inset-x-0 bottom-0 z-30 transition-transform duration-300 ease-in-out
+          ${showRxPanel ? "translate-y-0" : "translate-y-full"}`}>
+          <div className="bg-slate-900 border-t border-slate-700 rounded-t-3xl shadow-2xl max-h-[75vh] flex flex-col">
+            {/* Handle */}
+            <div className="flex items-center justify-between px-4 pt-4 pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Pill className="h-4 w-4 text-blue-400" />
+                <span className="font-bold text-white">Prescription ({medicines.length})</span>
+                {hasConflict && <AlertTriangle className="h-4 w-4 text-red-400" />}
+              </div>
+              <button onClick={() => setShowRxPanel(false)}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400">
+                <ChevronDown className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto flex-1">
+              <RxPanel
+                medicines={medicines}
+                allergyStatuses={allergyStatuses}
+                onUpdate={updateMedicine}
+                onRemove={removeMedicine}
+                onAdd={addMedicine}
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* Waveform keyframe animations */}
-      <style>{`
-        @keyframes rxwave {
-          from { transform: scaleY(0.12); opacity: 0.5; }
-          to   { transform: scaleY(1); opacity: 1; }
-        }
-      `}</style>
-    </DashboardLayout>
+      {/* ── Mobile: floating Rx toggle button ────────────────────────────────── */}
+      {medicines.length > 0 && !showRxPanel && (
+        <div className="lg:hidden fixed bottom-6 right-4 z-40">
+          <button onClick={() => setShowRxPanel(true)}
+            className={`relative flex items-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold shadow-2xl transition-all
+              ${hasConflict ? "bg-red-600 hover:bg-red-500" : "bg-blue-600 hover:bg-blue-500"}`}>
+            <Pill className="h-4 w-4" />
+            {medicines.length} Rx
+            {hasConflict && <AlertTriangle className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      )}
+
+      {/* Error state */}
+      {error && (
+        <div className="fixed bottom-4 left-4 right-4 lg:left-auto lg:right-6 lg:w-96 z-50
+                        bg-red-900/90 border border-red-700 rounded-xl px-4 py-3 flex items-start gap-2">
+          <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+          <div className="flex-1 text-xs text-red-300">{error}</div>
+          <button onClick={() => setError(null)} className="text-red-400 hover:text-white text-xs font-bold">✕</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   PATIENT CARD (desktop sidebar)
+──────────────────────────────────────────────────────────────────────────────*/
+function PatientCard({ patient }: { patient: any }) {
+  if (!patient) return null;
+  const age = patient.date_of_birth
+    ? Math.floor((Date.now() - new Date(patient.date_of_birth).getTime()) / (1000 * 60 * 60 * 24 * 365.25))
+    : null;
+
+  return (
+    <div className="bg-slate-800/60 rounded-2xl p-4 border border-slate-700/50">
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 rounded-full bg-blue-600/30 border border-blue-500/30 flex items-center justify-center">
+          <User className="h-5 w-5 text-blue-400" />
+        </div>
+        <div>
+          <p className="font-bold text-white text-sm">{patient.full_name}</p>
+          <p className="text-xs text-slate-400">
+            {age ? `${age} yrs` : ""}{patient.gender ? ` · ${patient.gender}` : ""}
+          </p>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        {patient.blood_group && (
+          <div className="flex items-center gap-1.5 text-red-400">
+            <Droplets className="h-3.5 w-3.5" />
+            <span className="font-bold">{patient.blood_group}</span>
+          </div>
+        )}
+        {patient.phone && (
+          <div className="flex items-center gap-1.5 text-slate-400">
+            <Phone className="h-3.5 w-3.5" />
+            <span>{patient.phone}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   RX PANEL — shared between desktop sidebar and mobile bottom sheet
+──────────────────────────────────────────────────────────────────────────────*/
+function RxPanel({
+  medicines, allergyStatuses, onUpdate, onRemove, onAdd
+}: {
+  medicines: Medicine[];
+  allergyStatuses: Record<string, AllergyStatus>;
+  onUpdate: (idx: number, field: keyof Medicine, value: string) => void;
+  onRemove: (idx: number) => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div className="p-4 flex flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+          <FileText className="h-3.5 w-3.5 text-blue-400" />
+          Medicines
+        </h2>
+        <button onClick={onAdd}
+          className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 font-bold transition-colors">
+          <Plus className="h-3.5 w-3.5" /> Add
+        </button>
+      </div>
+
+      {medicines.length === 0 ? (
+        <div className="text-center py-8 text-slate-500 text-sm">
+          <Pill className="h-8 w-8 mx-auto mb-2 opacity-30" />
+          <p>No medicines yet</p>
+          <p className="text-xs mt-1">Start speaking or add manually</p>
+        </div>
+      ) : (
+        medicines.map((med, idx) => {
+          const status = allergyStatuses[med.name];
+          const isConflict = status?.has_conflict;
+          const freq = parseFrequency(med.frequency);
+
+          return (
+            <div key={idx}
+              className={`rounded-xl border p-3 transition-colors
+                ${isConflict
+                  ? "border-red-600/60 bg-red-950/40"
+                  : "border-slate-700/60 bg-slate-800/40"}`}>
+
+              {/* Allergy conflict banner */}
+              {isConflict && (
+                <div className="flex items-center gap-1.5 text-xs text-red-400 font-bold mb-2
+                                bg-red-900/50 border border-red-800/50 rounded-lg px-2 py-1.5">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  {status?.conflict_details}
+                </div>
+              )}
+
+              <div className="flex items-start gap-2">
+                {/* Status indicator */}
+                <div className={`mt-1 w-2 h-2 rounded-full shrink-0
+                  ${isConflict ? "bg-red-500" : status?.allergy_data_present ? "bg-emerald-500" : "bg-slate-600"}`} />
+
+                <div className="flex-1 min-w-0 space-y-2">
+                  {/* Name + strength row */}
+                  <div className="flex gap-2">
+                    <input
+                      value={med.name}
+                      onChange={(e) => onUpdate(idx, "name", e.target.value)}
+                      placeholder="Medicine name"
+                      className="flex-1 bg-slate-700/80 border border-slate-600 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white
+                                 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+                    />
+                    <input
+                      value={med.strength}
+                      onChange={(e) => onUpdate(idx, "strength", e.target.value)}
+                      placeholder="500mg"
+                      className="w-20 bg-slate-700/80 border border-slate-600 rounded-lg px-2.5 py-1.5 text-xs text-white
+                                 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+                    />
+                  </div>
+
+                  {/* Frequency row */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-500 w-8">Freq</span>
+                    {[
+                      { label: "M", key: "morn", val: freq.morn },
+                      { label: "A", key: "aft", val: freq.aft },
+                      { label: "N", key: "night", val: freq.night },
+                    ].map(({ label, key, val }) => (
+                      <button key={key}
+                        onClick={() => onUpdate(idx, "frequency",
+                          fmtFreq(
+                            key === "morn" ? !val : freq.morn,
+                            key === "aft" ? !val : freq.aft,
+                            key === "night" ? !val : freq.night
+                          ))}
+                        className={`w-8 h-7 rounded-lg text-xs font-bold transition-colors
+                          ${val ? "bg-blue-600 text-white" : "bg-slate-700 text-slate-400 hover:bg-slate-600"}`}>
+                        {label}
+                      </button>
+                    ))}
+                    <input
+                      value={med.duration}
+                      onChange={(e) => onUpdate(idx, "duration", e.target.value)}
+                      placeholder="5 days"
+                      className="flex-1 bg-slate-700/80 border border-slate-600 rounded-lg px-2 py-1.5 text-xs text-white
+                                 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+                    />
+                  </div>
+
+                  {/* Instructions */}
+                  <input
+                    value={med.instructions || ""}
+                    onChange={(e) => onUpdate(idx, "instructions", e.target.value)}
+                    placeholder="Instructions (e.g. after food)"
+                    className="w-full bg-slate-700/80 border border-slate-600 rounded-lg px-2.5 py-1.5 text-xs text-slate-300
+                               placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+                  />
+                </div>
+
+                <button onClick={() => onRemove(idx)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-900/30 transition-colors shrink-0">
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
   );
 }

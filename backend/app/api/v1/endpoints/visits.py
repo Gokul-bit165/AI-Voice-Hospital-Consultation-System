@@ -304,3 +304,90 @@ async def websocket_transcribe_stream(websocket: WebSocket, id: str):
                 await websocket.send_json({"error": str(e)})
             except Exception:
                 pass
+
+
+# ── Lightweight allergy check ─────────────────────────────────────────────────
+# No agent, no LLM, no ChromaDB — just a direct dict lookup.
+# Called in real-time as each medicine is parsed during mobile voice dictation.
+
+ALLERGY_CROSS_REACTIVITY_MAP = {
+    "penicillin": ["amoxicillin", "penicillin", "ampicillin", "clavulanate", "flucloxacillin"],
+    "sulfa": ["sulfamethoxazole", "trimethoprim", "sulfadiazine", "sulfonamide"],
+    "nsaid": ["ibuprofen", "aspirin", "naproxen", "diclofenac", "indomethacin"],
+    "cephalosporin": ["cephalexin", "cefazolin", "ceftriaxone", "cefuroxime"],
+}
+
+
+class AllergyCheckRequest(BaseModel):
+    drug_name: str
+
+
+class AllergyCheckResponse(BaseModel):
+    drug_name: str
+    has_conflict: bool
+    conflict_details: str
+    allergy_data_present: bool
+
+
+from pydantic import BaseModel as BaseModel  # already imported above
+
+
+@router.post("/visits/{visit_id}/check-allergy", response_model=AllergyCheckResponse)
+async def check_drug_allergy(
+    visit_id: str,
+    req: AllergyCheckRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: Doctor = Depends(require_doctor)
+):
+    """
+    Fast allergy check — no agent, no LLM.
+    Checks drug name against patient's recorded allergies + known cross-reactivity classes.
+    Returns conflict status in <50ms, suitable for real-time mobile use.
+    """
+    # Get visit → patient
+    result = await db.execute(
+        select(Visit).options(selectinload(Visit.patient)).filter(Visit.id == visit_id)
+    )
+    visit = result.scalars().first()
+    if not visit:
+        raise HTTPException(status_code=404, detail="Visit not found")
+
+    patient = visit.patient
+    allergies = patient.allergies or []
+    drug_lower = req.drug_name.lower().strip()
+
+    if not allergies:
+        return AllergyCheckResponse(
+            drug_name=req.drug_name,
+            has_conflict=False,
+            conflict_details="⚠️ No allergy data on file. Verify manually before prescribing.",
+            allergy_data_present=False
+        )
+
+    conflicts = []
+    for allergy in allergies:
+        allergy_lower = allergy.lower()
+        # Direct match
+        if allergy_lower in drug_lower or drug_lower in allergy_lower:
+            conflicts.append(allergy)
+            continue
+        # Cross-reactivity check
+        for allergy_class, related_drugs in ALLERGY_CROSS_REACTIVITY_MAP.items():
+            if allergy_lower in allergy_class or allergy_class in allergy_lower:
+                if any(r in drug_lower for r in related_drugs):
+                    conflicts.append(f"{allergy} (cross-reactivity with {allergy_class} class)")
+
+    if conflicts:
+        return AllergyCheckResponse(
+            drug_name=req.drug_name,
+            has_conflict=True,
+            conflict_details=f"🚨 CONFLICT: {req.drug_name} conflicts with recorded allergy: {'; '.join(conflicts)}. Do NOT prescribe without review.",
+            allergy_data_present=True
+        )
+
+    return AllergyCheckResponse(
+        drug_name=req.drug_name,
+        has_conflict=False,
+        conflict_details=f"✅ No conflict found for {req.drug_name} against recorded allergies: {', '.join(allergies)}.",
+        allergy_data_present=True
+    )
