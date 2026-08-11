@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Neha Hospital — Prescription</title>
+<title>Neha Hospital — Prescription Document</title>
 <style>
   :root{
     --green: #1c7a52;
@@ -24,33 +24,6 @@
     align-items:center;
     padding:24px 12px 60px;
   }
-
-  /* ---------- toolbar (screen only) ---------- */
-  .toolbar{
-    width:100%;
-    max-width:794px;
-    display:flex;
-    justify-content:flex-end;
-    gap:10px;
-    margin-bottom:12px;
-  }
-  .toolbar button{
-    background:var(--green);
-    color:#fff;
-    border:none;
-    padding:8px 16px;
-    border-radius:6px;
-    font-size:13px;
-    cursor:pointer;
-    font-weight:600;
-    letter-spacing:.2px;
-  }
-  .toolbar button.secondary{
-    background:#fff;
-    color:var(--green);
-    border:1.5px solid var(--green);
-  }
-  .toolbar button:hover{ opacity:.9; }
 
   /* ---------- page ---------- */
   .sheet{
@@ -164,8 +137,9 @@
     font-family:inherit;
     color:var(--ink);
     background:transparent;
+    pointer-events: none;
+    user-select: text;
   }
-  .field .fill:focus{ outline:none; border-bottom-color:var(--green); }
 
   .rx-symbol{
     font-family: Georgia, serif;
@@ -196,8 +170,9 @@
       #e3e3e3 34px
     );
     background-attachment:local;
+    pointer-events: none;
+    user-select: text;
   }
-  .rx-textarea:focus{ outline:none; }
 
   .bottom-grid{
     display:grid;
@@ -238,18 +213,12 @@
 
   @media print{
     body{ background:#fff; padding:0; }
-    .toolbar{ display:none; }
     .sheet{ box-shadow:none; width:auto; min-height:auto; }
     .rx-textarea{ min-height:400px; }
   }
 </style>
 </head>
 <body>
-
-  <div class="toolbar">
-    <button class="secondary" id="clearBtn">Clear fields</button>
-    <button id="printBtn">Print / Save PDF</button>
-  </div>
 
   <div class="sheet" id="prescriptionSheet">
 
@@ -291,49 +260,49 @@
       <div class="patient-grid">
         <div class="field">
           <label>Patient Name</label>
-          <input class="fill" id="patientName" type="text">
+          <input class="fill" id="patientName" type="text" readonly>
         </div>
         <div class="field">
           <label>Age / Sex</label>
-          <input class="fill" id="ageSex" type="text">
+          <input class="fill" id="ageSex" type="text" readonly>
         </div>
         <div class="field">
           <label>Date</label>
-          <input class="fill" id="date" type="text">
+          <input class="fill" id="date" type="text" readonly>
         </div>
 
         <div class="field">
           <label>Address / ID</label>
-          <input class="fill" id="address" type="text">
+          <input class="fill" id="address" type="text" readonly>
         </div>
         <div class="field">
           <label>Attending Doctor</label>
-          <input class="fill" id="attendingDoctor" type="text">
+          <input class="fill" id="attendingDoctor" type="text" readonly>
         </div>
         <div class="field">
           <label>Reg. No.</label>
-          <input class="fill" id="regNo" type="text">
+          <input class="fill" id="regNo" type="text" readonly>
         </div>
 
         <div class="field full">
           <label>Complaints / Diagnosis</label>
-          <input class="fill" id="diagnosis" type="text">
+          <input class="fill" id="diagnosis" type="text" readonly>
         </div>
       </div>
 
       <div class="rx-symbol">℞</div>
       <div class="rx-lines">
-        <textarea class="rx-textarea" id="rxContent" placeholder="Medicines, dosage &amp; instructions..."></textarea>
+        <textarea class="rx-textarea" id="rxContent" readonly></textarea>
       </div>
 
       <div class="bottom-grid">
         <div class="field">
           <label>Advice</label>
-          <input class="fill" id="advice" type="text">
+          <input class="fill" id="advice" type="text" readonly>
         </div>
         <div class="field">
           <label>Follow-up</label>
-          <input class="fill" id="followUp" type="text">
+          <input class="fill" id="followUp" type="text" readonly>
         </div>
       </div>
 
@@ -357,14 +326,9 @@
   // Auto-fill today's date on load
   const dateField = document.getElementById('date');
   const today = new Date();
-  dateField.value = today.toLocaleDateString('en-GB'); // dd/mm/yyyy
-
-  document.getElementById('printBtn').addEventListener('click', () => window.print());
-
-  document.getElementById('clearBtn').addEventListener('click', () => {
-    document.querySelectorAll('.fill, .rx-textarea').forEach(el => el.value = '');
-    dateField.value = today.toLocaleDateString('en-GB');
-  });
+  if (dateField) {
+    dateField.value = today.toLocaleDateString('en-GB'); // dd/mm/yyyy
+  }
 
   /*
     ---- Hook for the voice-to-prescription pipeline ----
