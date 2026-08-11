@@ -52,8 +52,8 @@ class PrescriptionService:
         visit_date: str
     ) -> str:
         """
-        Generates a clean, professional, minimal black-and-white A4 printable prescription PDF.
-        Includes hospital logo info, doctor credentials, patient details, medicine grid, signature line, and native QR code.
+        Generates an authentic Neha Hospital prescription PDF matching the exact letterhead layout,
+        emerald green theme (#1c7a52), doctor credentials, patient details grid, Rx table, signature block, and native QR code.
         """
         patient_folder = os.path.join(settings.STORAGE_DIR, "patients", str(patient_id), "prescriptions")
         os.makedirs(patient_folder, exist_ok=True)
@@ -63,139 +63,196 @@ class PrescriptionService:
         doc = SimpleDocTemplate(
             pdf_path,
             pagesize=A4,
-            leftMargin=40,
-            rightMargin=40,
-            topMargin=40,
-            bottomMargin=40
+            leftMargin=36,
+            rightMargin=36,
+            topMargin=36,
+            bottomMargin=36
         )
 
         styles = getSampleStyleSheet()
-        
+        green_color = colors.HexColor("#1c7a52")
+        ink_color = colors.HexColor("#1b1b1b")
+
         # Define styles
-        title_style = ParagraphStyle(
+        hospital_title_style = ParagraphStyle(
             'HospitalTitle',
             parent=styles['Heading1'],
             fontName='Helvetica-Bold',
-            fontSize=22,
-            leading=26,
-            textColor=colors.black
+            fontSize=26,
+            leading=30,
+            textColor=green_color
         )
-        subtitle_style = ParagraphStyle(
-            'HospitalSubtitle',
+        
+        doc_name_style = ParagraphStyle(
+            'DocName',
+            parent=styles['Normal'],
+            fontName='Helvetica-Bold',
+            fontSize=11,
+            leading=14,
+            textColor=green_color
+        )
+
+        doc_info_style = ParagraphStyle(
+            'DocInfo',
             parent=styles['Normal'],
             fontName='Helvetica',
-            fontSize=10,
-            leading=14,
-            textColor=colors.gray
+            fontSize=8.5,
+            leading=11,
+            textColor=ink_color
         )
-        section_heading = ParagraphStyle(
-            'SectionHeading',
-            parent=styles['Heading3'],
-            fontName='Helvetica-Bold',
-            fontSize=12,
-            leading=16,
-            textColor=colors.black
-        )
+
         body_style = ParagraphStyle(
             'Body',
             parent=styles['Normal'],
             fontName='Helvetica',
-            fontSize=10,
-            leading=14
+            fontSize=9.5,
+            leading=13,
+            textColor=ink_color
         )
+        
         body_bold = ParagraphStyle(
             'BodyBold',
             parent=styles['Normal'],
             fontName='Helvetica-Bold',
-            fontSize=10,
-            leading=14
+            fontSize=9.5,
+            leading=13,
+            textColor=ink_color
         )
-        medicines_header_style = ParagraphStyle(
+
+        rx_symbol_style = ParagraphStyle(
+            'RxSymbol',
+            parent=styles['Normal'],
+            fontName='Times-Bold',
+            fontSize=28,
+            leading=30,
+            textColor=green_color
+        )
+
+        med_header_style = ParagraphStyle(
             'MedHeader',
             parent=styles['Normal'],
             fontName='Helvetica-Bold',
-            fontSize=10,
+            fontSize=9.5,
             leading=12,
             textColor=colors.white
         )
 
+        footer_text_style = ParagraphStyle(
+            'FooterText',
+            parent=styles['Normal'],
+            fontName='Helvetica',
+            fontSize=8.5,
+            leading=11,
+            alignment=1, # Center
+            textColor=ink_color
+        )
+
         story = []
 
-        # Header Table: Logo/Hospital Name Left, Doctor Details Right
-        header_left = [
-            Paragraph("METRO HEALTH CENTRE", title_style),
-            Paragraph("123 Care Street, Medical District, Cityville", subtitle_style),
-            Paragraph("Phone: +1 (555) 019-2834 | contact@metrohealth.com", subtitle_style),
-        ]
-        
-        header_right = [
-            Paragraph(f"<b>Dr. {doctor_data.get('full_name', 'Doctor')}</b>", body_bold),
-            Paragraph(f"{doctor_data.get('specialization', 'General Physician')}", body_style),
-            Paragraph(f"License: {doctor_data.get('license_number', 'N/A')}", subtitle_style),
-            Paragraph(f"Phone: {doctor_data.get('phone', 'N/A')}", subtitle_style),
-        ]
+        # ── 1. Brand Row: Neha Hospital ───────────────────────────────────────
+        story.append(Paragraph("<b>Neha Hospital</b>", hospital_title_style))
+        story.append(Spacer(1, 4))
 
-        header_table_data = [
-            [header_left, header_right]
-        ]
-        
-        header_table = Table(header_table_data, colWidths=[300, 215])
-        header_table.setStyle(TableStyle([
-            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+        # Brand Underline (300px wide)
+        brand_line = Table([[""]], colWidths=[300])
+        brand_line.setStyle(TableStyle([
+            ('LINEABOVE', (0,0), (-1,-1), 1.5, green_color),
+            ('TOPPADDING', (0,0), (-1,-1), 0),
+            ('BOTTOMPADDING', (0,0), (-1,-1), 0),
         ]))
-        story.append(header_table)
-
-        # Draw a divider line
-        divider = Table([[""]], colWidths=[515])
-        divider.setStyle(TableStyle([
-            ('LINEBELOW', (0,0), (-1,-1), 1, colors.black),
-            ('BOTTOMPADDING', (0,0), (-1,-1), 5),
-            ('TOPPADDING', (0,0), (-1,-1), 5),
-        ]))
-        story.append(divider)
-        story.append(Spacer(1, 10))
-
-        # Metadata Table: Patient Details Left, Visit Details Right
-        patient_info = [
-            Paragraph(f"<b>Patient:</b> {patient_data.get('full_name', 'N/A')}", body_style),
-            Paragraph(f"<b>Age / Gender:</b> {patient_data.get('age', 'N/A')} / {patient_data.get('gender', 'N/A')}", body_style),
-            Paragraph(f"<b>Phone:</b> {patient_data.get('phone', 'N/A')}", body_style),
-            Paragraph(f"<b>Blood Group:</b> {patient_data.get('blood_group', 'N/A')}", body_style),
-            Paragraph(f"<b>Allergies:</b> {', '.join(patient_data.get('allergies', [])) or 'None Known'}", body_style),
-        ]
-
-        visit_info = [
-            Paragraph(f"<b>Prescription Date:</b> {visit_date}", body_style),
-            Paragraph(f"<b>Visit ID:</b> {visit_id}", body_style),
-        ]
-
-        meta_table_data = [
-            [patient_info, visit_info]
-        ]
-        meta_table = Table(meta_table_data, colWidths=[300, 215])
-        meta_table.setStyle(TableStyle([
-            ('VALIGN', (0,0), (-1,-1), 'TOP'),
-            ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#F8F9FA")),
-            ('PADDING', (0,0), (-1,-1), 8),
-            ('BOX', (0,0), (-1,-1), 0.5, colors.HexColor("#E2E8F0")),
-        ]))
-        story.append(meta_table)
-        story.append(Spacer(1, 20))
-
-        # Medicine Section Header
-        story.append(Paragraph("Rx (Prescription Details)", section_heading))
+        story.append(brand_line)
         story.append(Spacer(1, 8))
 
-        # Medicine Grid
-        # Headers: S.No, Medicine Name, Strength, Dosage/Frequency, Duration, Instructions
+        # ── 2. Doctors Row: Left Dr. A. S. Raja | Right Dr. E. Thara Devi ─────
+        doc_left = [
+            Paragraph("<b>Dr. A. S. Raja</b> <font size=8.5><b>M.S., D.A.,</b></font>", doc_name_style),
+            Paragraph("Consultant Surgeon & Anesthesiologist", doc_info_style),
+            Paragraph("Reg. No.: 77873", doc_info_style),
+            Paragraph("<u>Consulting Time :</u>", doc_info_style),
+            Paragraph("9.00 A.M – 2.00 P.M", doc_info_style),
+        ]
+
+        doc_right = [
+            Paragraph("<b>Dr. E. Thara Devi</b> <font size=8.5><b>D.G.O.,</b></font>", doc_name_style),
+            Paragraph("Obstetrician & Gynaecologist", doc_info_style),
+            Paragraph("Reg. No.: 73937", doc_info_style),
+            Paragraph("<u>Consulting Time :</u>", doc_info_style),
+            Paragraph("9.00 A.M – 4.00 P.M", doc_info_style),
+        ]
+
+        docs_table = Table([[doc_left, doc_right]], colWidths=[260, 262])
+        docs_table.setStyle(TableStyle([
+            ('VALIGN', (0,0), (-1,-1), 'TOP'),
+            ('ALIGN', (1,0), (1,0), 'RIGHT'),
+            ('PADDING', (0,0), (-1,-1), 0),
+        ]))
+        story.append(docs_table)
+        story.append(Spacer(1, 8))
+
+        # Green Header Rule
+        header_rule = Table([[""]], colWidths=[522])
+        header_rule.setStyle(TableStyle([
+            ('LINEBELOW', (0,0), (-1,-1), 2.5, green_color),
+            ('TOPPADDING', (0,0), (-1,-1), 0),
+            ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+        ]))
+        story.append(header_rule)
+        story.append(Spacer(1, 10))
+
+        # ── 3. Patient Details Grid ───────────────────────────────────────────
+        p_name = patient_data.get('full_name', 'N/A')
+        p_age = patient_data.get('age', 'N/A')
+        p_gender = patient_data.get('gender', 'N/A')
+        p_age_sex = f"{p_age} / {p_gender}"
+        p_address = patient_data.get('address') or patient_id[:8]
+        attending_doc = doctor_data.get('full_name', 'Dr. A. S. Raja')
+        reg_no = doctor_data.get('license_number', '77873')
+
+        p_row1 = [
+            Paragraph(f"<b>PATIENT NAME:</b> {p_name}", body_style),
+            Paragraph(f"<b>AGE / SEX:</b> {p_age_sex}", body_style),
+            Paragraph(f"<b>DATE:</b> {visit_date}", body_style),
+        ]
+        p_row2 = [
+            Paragraph(f"<b>ADDRESS / ID:</b> {p_address}", body_style),
+            Paragraph(f"<b>ATTENDING DOCTOR:</b> Dr. {attending_doc}", body_style),
+            Paragraph(f"<b>REG. NO.:</b> {reg_no}", body_style),
+        ]
+        p_row3 = [
+            Paragraph(f"<b>COMPLAINTS / DIAGNOSIS:</b> {patient_data.get('diagnosis', 'General Consultation')}", body_style),
+            "",
+            ""
+        ]
+
+        patient_grid_data = [
+            p_row1,
+            p_row2,
+            p_row3
+        ]
+
+        patient_table = Table(patient_grid_data, colWidths=[240, 160, 122])
+        patient_table.setStyle(TableStyle([
+            ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+            ('SPAN', (0,2), (2,2)),
+            ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#F4F8F6")),
+            ('BOX', (0,0), (-1,-1), 0.5, green_color),
+            ('INNERGRID', (0,0), (-1,-1), 0.5, colors.HexColor("#D1E7DD")),
+            ('PADDING', (0,0), (-1,-1), 6),
+        ]))
+        story.append(patient_table)
+        story.append(Spacer(1, 10))
+
+        # ── 4. Rx Symbol & Medicines Table ───────────────────────────────────
+        story.append(Paragraph("<b>℞</b>", rx_symbol_style))
+        story.append(Spacer(1, 4))
+
         med_headers = [
-            Paragraph("S.No", medicines_header_style),
-            Paragraph("Medicine", medicines_header_style),
-            Paragraph("Strength", medicines_header_style),
-            Paragraph("Frequency", medicines_header_style),
-            Paragraph("Duration", medicines_header_style),
-            Paragraph("Instructions / Warnings", medicines_header_style),
+            Paragraph("S.No", med_header_style),
+            Paragraph("Medicine Name", med_header_style),
+            Paragraph("Strength", med_header_style),
+            Paragraph("Frequency", med_header_style),
+            Paragraph("Duration", med_header_style),
+            Paragraph("Instructions / Warnings", med_header_style),
         ]
         
         med_table_data = [med_headers]
@@ -221,57 +278,87 @@ class PrescriptionService:
                 Paragraph(instructions_combined, body_style),
             ])
 
-        med_table = Table(med_table_data, colWidths=[35, 120, 70, 80, 60, 150])
+        med_table = Table(med_table_data, colWidths=[35, 125, 70, 80, 62, 150])
         med_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1A202C")), # Dark slate/black header
+            ('BACKGROUND', (0, 0), (-1, 0), green_color),
             ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#B2D8C6")),
             ('PADDING', (0, 0), (-1, -1), 6),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FA")]),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAF9")]),
         ]))
         story.append(med_table)
-        story.append(Spacer(1, 40))
+        story.append(Spacer(1, 15))
 
-        # Bottom section: Signature block on right, Native QR code on left
+        # ── 5. Bottom Advice & Follow-up ───────────────────────────────────────
+        advice_text = patient_data.get('advice', 'Rest well, drink plenty of fluids, and follow dosage schedule strictly.')
+        followup_text = patient_data.get('follow_up', 'After 5 days or if symptoms worsen.')
+
+        bottom_data = [
+            [
+                Paragraph(f"<b>Advice:</b> {advice_text}", body_style),
+                Paragraph(f"<b>Follow-up:</b> {followup_text}", body_style)
+            ]
+        ]
+        bottom_table = Table(bottom_data, colWidths=[261, 261])
+        bottom_table.setStyle(TableStyle([
+            ('VALIGN', (0,0), (-1,-1), 'TOP'),
+            ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#F4F8F6")),
+            ('BOX', (0,0), (-1,-1), 0.5, colors.HexColor("#D1E7DD")),
+            ('PADDING', (0,0), (-1,-1), 6),
+        ]))
+        story.append(bottom_table)
+        story.append(Spacer(1, 25))
+
+        # ── 6. Signature Row & QR Code ────────────────────────────────────────
         qr_code = QrCodeWidget(value=str(visit_id))
         qr_code.x = 0
         qr_code.y = 0
-        qr_code.barWidth = 65
-        qr_code.barHeight = 65
-        qr_drawing = Drawing(65, 65)
+        qr_code.barWidth = 60
+        qr_code.barHeight = 60
+        qr_drawing = Drawing(60, 60)
         qr_drawing.add(qr_code)
 
-        bottom_left = [
-            Paragraph("<b>Scan to verify visit authenticity</b>", subtitle_style),
-            Spacer(1, 5),
+        sig_left = [
+            Paragraph("<font size=7.5 color='#5c5c5c'>Scan to verify prescription authenticity</font>", body_style),
+            Spacer(1, 3),
             qr_drawing
         ]
 
-        bottom_right = [
-            Spacer(1, 20),
-            Table([[""]], colWidths=[150], style=TableStyle([('LINEBELOW', (0,0), (-1,-1), 1, colors.black)])),
-            Spacer(1, 5),
-            Paragraph("Prescribing Doctor's Signature", body_bold),
-            Paragraph(f"Dr. {doctor_data.get('full_name', 'Doctor')}", subtitle_style),
+        sig_right = [
+            Spacer(1, 15),
+            Table([[""]], colWidths=[150], style=TableStyle([('LINEBELOW', (0,0), (-1,-1), 1, ink_color)])),
+            Spacer(1, 4),
+            Paragraph("<b>Prescribing Doctor's Signature</b>", body_bold),
+            Paragraph(f"Dr. {attending_doc}", doc_info_style),
         ]
 
-        bottom_table_data = [
-            [bottom_left, bottom_right]
-        ]
-        bottom_table = Table(bottom_table_data, colWidths=[250, 265])
-        bottom_table.setStyle(TableStyle([
+        sig_table = Table([[sig_left, sig_right]], colWidths=[260, 262])
+        sig_table.setStyle(TableStyle([
             ('VALIGN', (0,0), (-1,-1), 'BOTTOM'),
             ('ALIGN', (1,0), (1,0), 'RIGHT'),
         ]))
-        story.append(bottom_table)
+        story.append(sig_table)
+        story.append(Spacer(1, 15))
+
+        # ── 7. Footer Rule & Address Text ─────────────────────────────────────
+        footer_rule = Table([[""]], colWidths=[522])
+        footer_rule.setStyle(TableStyle([
+            ('LINEBELOW', (0,0), (-1,-1), 2.5, green_color),
+            ('TOPPADDING', (0,0), (-1,-1), 0),
+            ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+        ]))
+        story.append(footer_rule)
+        story.append(Spacer(1, 6))
+
+        footer_text = "<b>47, South Park Street, Gobichettipalayam – 638452.</b> &nbsp; Contact No.: 04285-221200, 73733 71666."
+        story.append(Paragraph(footer_text, footer_text_style))
 
         # Build PDF
         doc.build(story)
         
         # Return path relative to settings.STORAGE_DIR to save cleanly in the db
         relative_path = os.path.relpath(pdf_path, settings.STORAGE_DIR)
-        # Convert path separators to forward slashes for cross-platform compliance
         return relative_path.replace("\\", "/")
 
 prescription_service = PrescriptionService()

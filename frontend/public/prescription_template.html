@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Neha Hospital — Prescription</title>
+<style>
+  :root{
+    --green: #1c7a52;
+    --green-dark: #145d3f;
+    --ink: #1b1b1b;
+    --line: #1c7a52;
+    --paper: #ffffff;
+    --muted: #5c5c5c;
+  }
+
+  * { box-sizing: border-box; }
+
+  body{
+    margin:0;
+    background:#e9e9e4;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:24px 12px 60px;
+  }
+
+  /* ---------- toolbar (screen only) ---------- */
+  .toolbar{
+    width:100%;
+    max-width:794px;
+    display:flex;
+    justify-content:flex-end;
+    gap:10px;
+    margin-bottom:12px;
+  }
+  .toolbar button{
+    background:var(--green);
+    color:#fff;
+    border:none;
+    padding:8px 16px;
+    border-radius:6px;
+    font-size:13px;
+    cursor:pointer;
+    font-weight:600;
+    letter-spacing:.2px;
+  }
+  .toolbar button.secondary{
+    background:#fff;
+    color:var(--green);
+    border:1.5px solid var(--green);
+  }
+  .toolbar button:hover{ opacity:.9; }
+
+  /* ---------- page ---------- */
+  .sheet{
+    width:794px;         /* A4 @ 96dpi */
+    min-height:1123px;
+    background:var(--paper);
+    box-shadow:0 2px 14px rgba(0,0,0,.18);
+    padding:40px 48px 30px;
+    display:flex;
+    flex-direction:column;
+    position:relative;
+  }
+
+  /* ---------- letterhead ---------- */
+  .letterhead-top{ }
+
+  .brand-row{
+    display:flex;
+    align-items:center;
+    gap:14px;
+  }
+  .brand-row svg{ flex-shrink:0; }
+  .brand-row h1{
+    font-family: 'Brush Script MT', 'Segoe Script', cursive;
+    color: var(--green);
+    font-size:44px;
+    margin:0;
+    letter-spacing:1px;
+    font-weight:400;
+  }
+  .brand-underline{
+    border:none;
+    border-top:2px solid var(--green);
+    margin:2px 0 14px;
+    width:420px;
+  }
+
+  .doctors-row{
+    display:flex;
+    justify-content:space-between;
+    gap:20px;
+  }
+  .doctor{ flex:1; }
+  .doctor .name{
+    color:var(--green);
+    font-weight:800;
+    font-size:19px;
+    margin:0 0 2px;
+  }
+  .doctor .name .deg{
+    font-size:13px;
+    font-weight:700;
+  }
+  .doctor .role{
+    color:var(--ink);
+    font-size:15px;
+    margin:0 0 2px;
+  }
+  .doctor .reg{
+    color:var(--ink);
+    font-size:15px;
+    margin:0 0 2px;
+  }
+  .doctor .consult-label{
+    color:var(--ink);
+    font-size:15px;
+    text-decoration:underline;
+    margin:4px 0 1px;
+  }
+  .doctor .consult-time{
+    color:var(--ink);
+    font-size:15px;
+  }
+
+  .header-rule{
+    border:none;
+    border-top:2.5px solid var(--green);
+    margin:14px 0 0;
+  }
+
+  /* ---------- prescription body ---------- */
+  .rx-body{
+    flex:1;
+    padding-top:22px;
+    display:flex;
+    flex-direction:column;
+  }
+
+  .patient-grid{
+    display:grid;
+    grid-template-columns: 2fr 1fr 1fr;
+    gap:10px 24px;
+    margin-bottom:10px;
+  }
+  .patient-grid .full{ grid-column: 1 / -1; }
+
+  .field label{
+    display:block;
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:.5px;
+    color:var(--muted);
+    margin-bottom:2px;
+  }
+  .field .fill{
+    border:none;
+    border-bottom:1px solid #bbb;
+    width:100%;
+    font-size:15px;
+    padding:3px 2px;
+    font-family:inherit;
+    color:var(--ink);
+    background:transparent;
+  }
+  .field .fill:focus{ outline:none; border-bottom-color:var(--green); }
+
+  .rx-symbol{
+    font-family: Georgia, serif;
+    font-size:34px;
+    color:var(--green);
+    font-weight:700;
+    margin:18px 0 6px;
+  }
+
+  .rx-lines{
+    flex:1;
+    border-top:1px solid #ddd;
+    padding-top:6px;
+  }
+  .rx-textarea{
+    width:100%;
+    min-height:340px;
+    border:none;
+    resize:none;
+    font-size:15.5px;
+    line-height:2.1;
+    font-family: inherit;
+    color:var(--ink);
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent,
+      transparent 33px,
+      #e3e3e3 34px
+    );
+    background-attachment:local;
+  }
+  .rx-textarea:focus{ outline:none; }
+
+  .bottom-grid{
+    display:grid;
+    grid-template-columns: 1fr 1fr;
+    gap:14px;
+    margin-top:8px;
+  }
+
+  .signature-row{
+    display:flex;
+    justify-content:flex-end;
+    margin-top:26px;
+  }
+  .signature-box{
+    text-align:center;
+    width:220px;
+  }
+  .signature-line{
+    border-top:1px solid #888;
+    margin-bottom:4px;
+  }
+  .signature-box span{
+    font-size:12px;
+    color:var(--muted);
+  }
+
+  /* ---------- footer ---------- */
+  .footer-rule{
+    border:none;
+    border-top:2.5px solid var(--green);
+    margin:18px 0 8px;
+  }
+  .footer-text{
+    text-align:center;
+    font-size:13.5px;
+    color:var(--ink);
+  }
+
+  @media print{
+    body{ background:#fff; padding:0; }
+    .toolbar{ display:none; }
+    .sheet{ box-shadow:none; width:auto; min-height:auto; }
+    .rx-textarea{ min-height:400px; }
+  }
+</style>
+</head>
+<body>
+
+  <div class="toolbar">
+    <button class="secondary" id="clearBtn">Clear fields</button>
+    <button id="printBtn">Print / Save PDF</button>
+  </div>
+
+  <div class="sheet" id="prescriptionSheet">
+
+    <!-- ===== Letterhead ===== -->
+    <div class="letterhead-top">
+      <div class="brand-row">
+        <svg width="46" height="52" viewBox="0 0 46 52" xmlns="http://www.w3.org/2000/svg">
+          <path d="M23 2 C23 2 6 22 6 34 C6 43.4 13.6 51 23 51 C32.4 51 40 43.4 40 34 C40 22 23 2 23 2 Z"
+                fill="none" stroke="#1c7a52" stroke-width="2.4"/>
+          <path d="M16 30 C16 25 20 22 24 22 C24 22 20 24 20 28 C20 32 24 34 24 34"
+                fill="none" stroke="#1c7a52" stroke-width="1.6"/>
+        </svg>
+        <h1>Neha Hospital</h1>
+      </div>
+      <hr class="brand-underline">
+
+      <div class="doctors-row">
+        <div class="doctor">
+          <p class="name">Dr. A. S. Raja <span class="deg">M.S., D.A.,</span></p>
+          <p class="role">Consultant Surgeon &amp; Anesthesiologist</p>
+          <p class="reg">Reg. No.: 77873</p>
+          <p class="consult-label">Consulting Time :</p>
+          <p class="consult-time">9.00 A.M &ndash; 2.00 P.M</p>
+        </div>
+        <div class="doctor" style="text-align:right;">
+          <p class="name">Dr. E. Thara Devi <span class="deg">D.G.O.,</span></p>
+          <p class="role">Obstetrician &amp; Gynaecologist</p>
+          <p class="reg">Reg. No.: 73937</p>
+          <p class="consult-label">Consulting Time :</p>
+          <p class="consult-time">9.00 A.M &ndash; 4.00 P.M</p>
+        </div>
+      </div>
+      <hr class="header-rule">
+    </div>
+
+    <!-- ===== Prescription body ===== -->
+    <div class="rx-body">
+
+      <div class="patient-grid">
+        <div class="field">
+          <label>Patient Name</label>
+          <input class="fill" id="patientName" type="text">
+        </div>
+        <div class="field">
+          <label>Age / Sex</label>
+          <input class="fill" id="ageSex" type="text">
+        </div>
+        <div class="field">
+          <label>Date</label>
+          <input class="fill" id="date" type="text">
+        </div>
+
+        <div class="field">
+          <label>Address / ID</label>
+          <input class="fill" id="address" type="text">
+        </div>
+        <div class="field">
+          <label>Attending Doctor</label>
+          <input class="fill" id="attendingDoctor" type="text">
+        </div>
+        <div class="field">
+          <label>Reg. No.</label>
+          <input class="fill" id="regNo" type="text">
+        </div>
+
+        <div class="field full">
+          <label>Complaints / Diagnosis</label>
+          <input class="fill" id="diagnosis" type="text">
+        </div>
+      </div>
+
+      <div class="rx-symbol">℞</div>
+      <div class="rx-lines">
+        <textarea class="rx-textarea" id="rxContent" placeholder="Medicines, dosage &amp; instructions..."></textarea>
+      </div>
+
+      <div class="bottom-grid">
+        <div class="field">
+          <label>Advice</label>
+          <input class="fill" id="advice" type="text">
+        </div>
+        <div class="field">
+          <label>Follow-up</label>
+          <input class="fill" id="followUp" type="text">
+        </div>
+      </div>
+
+      <div class="signature-row">
+        <div class="signature-box">
+          <div class="signature-line"></div>
+          <span>Signature</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Footer ===== -->
+    <hr class="footer-rule">
+    <p class="footer-text">
+      47, South Park Street, Gobichettipalayam &ndash; 638452.
+      &nbsp;Contact No.: 04285-221200, 73733 71666.
+    </p>
+  </div>
+
+<script>
+  // Auto-fill today's date on load
+  const dateField = document.getElementById('date');
+  const today = new Date();
+  dateField.value = today.toLocaleDateString('en-GB'); // dd/mm/yyyy
+
+  document.getElementById('printBtn').addEventListener('click', () => window.print());
+
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    document.querySelectorAll('.fill, .rx-textarea').forEach(el => el.value = '');
+    dateField.value = today.toLocaleDateString('en-GB');
+  });
+
+  /*
+    ---- Hook for the voice-to-prescription pipeline ----
+    Call fillPrescription({ patientName, ageSex, date, address,
+      attendingDoctor, regNo, diagnosis, rxContent, advice, followUp })
+    from your app's JS after parsing the transcribed voice input,
+    e.g. window.fillPrescription({ patientName: "Kumar", ageSex: "34/M", ... })
+  */
+  window.fillPrescription = function(data){
+    Object.keys(data).forEach(key => {
+      const el = document.getElementById(key);
+      if (el) el.value = data[key];
+    });
+  };
+</script>
+
+</body>
+</html>
