@@ -165,18 +165,16 @@ class ClinicalAgent:
         if self.provider == "gemini" and not settings.GEMINI_API_KEY:
             self.provider = "openai"
 
-        if self.provider == "gemini":
-            genai.configure(api_key=settings.GEMINI_API_KEY)
-            self._tools = [{"function_declarations": TOOL_DECLARATIONS}]
-        else:
-            # Format tool declarations for OpenAI
-            self._openai_tools = [
-                {
-                    "type": "function",
-                    "function": decl
-                }
-                for decl in TOOL_DECLARATIONS
-            ]
+        # Format tool declarations for Gemini
+        self._tools = [{"function_declarations": TOOL_DECLARATIONS}]
+        # Format tool declarations for OpenAI / Local LLM
+        self._openai_tools = [
+            {
+                "type": "function",
+                "function": decl
+            }
+            for decl in TOOL_DECLARATIONS
+        ]
 
     # ── Public streaming entry point ──────────────────────────────────────────
     async def run_streaming(
@@ -208,8 +206,8 @@ class ClinicalAgent:
         deadline = time.time() + TIMEOUT_SECS
         partial_answer_parts: list[str] = []
 
-        if self.provider == "openai":
-            # Delegate to OpenAI/OpenRouter flow
+        if settings.USE_LOCAL_LLM or self.provider in ["openai", "local", "ollama"]:
+            # Delegate to OpenAI/Local LLM streaming flow
             async for event in self._run_openai_streaming(
                 question, patient_id, visit_id, patient, db, steps,
                 tool_calls_made, tool_call_counts, deadline, partial_answer_parts
@@ -361,8 +359,13 @@ class ClinicalAgent:
         deadline: float,
         partial_answer_parts: list
     ) -> AsyncGenerator[dict, None]:
-        client = llm_client.get_openai_client()
-        model_name = "openai/gpt-4o-mini" if llm_client.is_openrouter else "gpt-4o-mini"
+        if settings.USE_LOCAL_LLM or self.provider in ["local", "ollama"]:
+            from openai import OpenAI
+            client = OpenAI(base_url=settings.LOCAL_LLM_URL, api_key="ollama")
+            model_name = settings.LOCAL_LLM_MODEL
+        else:
+            client = llm_client.get_openai_client()
+            model_name = "openai/gpt-4o-mini" if llm_client.is_openrouter else "gpt-4o-mini"
 
         system_instruction = (
             "You are an expert AI clinical assistant embedded in a hospital consultation system. "
