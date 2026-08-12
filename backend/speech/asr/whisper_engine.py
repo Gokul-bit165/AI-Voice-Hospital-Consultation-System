@@ -182,11 +182,11 @@ class WhisperEngine(SpeechEngine):
                 beam_size=beam_size,
                 word_timestamps=word_timestamps,
                 vad_filter=False,   # VAD already handled upstream
-                condition_on_previous_text=True,
+                condition_on_previous_text=False,
                 compression_ratio_threshold=2.4,
                 log_prob_threshold=-1.0,
                 no_speech_threshold=0.6,
-                temperature=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],  # fallback temps
+                temperature=0.0,  # Fast single-pass decode
             )
 
             # Materialise generator

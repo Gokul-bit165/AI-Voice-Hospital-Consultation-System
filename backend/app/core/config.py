@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     LOCAL_LLM_MODEL: str = Field(default="qwen2.5:3b")
     USE_LOCAL_WHISPER: bool = Field(default=True)
     LOCAL_SPEECH_URL: str = Field(default="http://127.0.0.1:8001")    # Local Speech Engine
+    LOCAL_SPEECH_TIMEOUT: int = Field(default=45)                     # Timeout in seconds for STT transcription
     OPENAI_API_KEY: Optional[str] = Field(default=None)
     GEMINI_API_KEY: Optional[str] = Field(default=None)
     GROQ_API_KEY: Optional[str] = Field(default=None)  # Whisper STT (fallback)

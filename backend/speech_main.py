@@ -16,11 +16,12 @@ Routes:
   GET  /api/v1/speech/health/detailed          — component health
 """
 from __future__ import annotations
-
+import io
+import wave
 import logging
 from contextlib import asynccontextmanager
+import numpy as np
 
-import io
 from fastapi import FastAPI, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -103,21 +104,59 @@ async def transcribe_audio_rest(
     if not audio_bytes:
         return {"transcript": "", "confidence": 0.0, "engine": "whisper"}
 
+    audio_np = None
     try:
         import soundfile as sf
         audio_data, sr = sf.read(io.BytesIO(audio_bytes))
         if len(audio_data.shape) > 1:
             audio_data = audio_data.mean(axis=1)
         if sr != 16000:
-            import librosa
-            audio_data = librosa.resample(audio_data, orig_sr=sr, target_sr=16000)
+            try:
+                import librosa
+                audio_data = librosa.resample(audio_data, orig_sr=sr, target_sr=16000)
+            except Exception:
+                pass
         audio_np = audio_data.astype(np.float32)
-    except Exception:
-        audio_np = np.frombuffer(audio_bytes[44:] if audio_bytes[:4] == b'RIFF' else audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    except Exception as sf_err:
+        logger.debug(f"soundfile decode notice: {sf_err}")
+
+    if audio_np is None:
+        try:
+            with wave.open(io.BytesIO(audio_bytes), 'rb') as wf:
+                n_channels = wf.getnchannels()
+                sample_width = wf.getsampwidth()
+                framerate = wf.getframerate()
+                frames = wf.readframes(wf.getnframes())
+
+                if sample_width == 2:
+                    data = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+                elif sample_width == 4:
+                    data = np.frombuffer(frames, dtype=np.float32)
+                else:
+                    data = np.frombuffer(frames, dtype=np.uint8).astype(np.float32) / 128.0 - 1.0
+
+                if n_channels > 1:
+                    data = data.reshape(-1, n_channels).mean(axis=1)
+
+                if framerate != 16000 and framerate > 0:
+                    new_len = int(len(data) * 16000 / framerate)
+                    if new_len > 0:
+                        data = np.interp(np.linspace(0, len(data), new_len, endpoint=False), np.arange(len(data)), data)
+                audio_np = data.astype(np.float32)
+        except Exception as wave_err:
+            logger.debug(f"wave decode notice: {wave_err}")
+
+    if audio_np is None:
+        header_offset = 44 if audio_bytes[:4] == b'RIFF' else 0
+        raw_bytes = audio_bytes[header_offset:]
+        if len(raw_bytes) % 2 != 0:
+            raw_bytes = raw_bytes[:-1]
+        audio_np = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32) / 32768.0
 
     engine = SpeechEngine.get()
-    if engine.asr and engine.asr.is_ready:
-        res = await engine.asr.transcribe(audio_np)
+    asr = getattr(engine, "asr", None)
+    if asr and asr.is_ready:
+        res = await asr.transcribe(audio_np)
     else:
         from backend.speech.asr.whisper_engine import WhisperEngine
         asr = WhisperEngine()

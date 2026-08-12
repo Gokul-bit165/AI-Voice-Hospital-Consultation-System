@@ -123,7 +123,8 @@ class VoiceService:
                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
                     method="POST"
                 )
-                with urllib.request.urlopen(req, timeout=10) as resp:
+                timeout_val = getattr(settings, "LOCAL_SPEECH_TIMEOUT", 45)
+                with urllib.request.urlopen(req, timeout=timeout_val) as resp:
                     data = json_lib.loads(resp.read().decode("utf-8"))
                     raw_result = data.get("transcript", "").strip()
                     if raw_result:

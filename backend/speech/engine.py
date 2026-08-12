@@ -46,6 +46,11 @@ class SpeechEngine:
     def __init__(self):
         self._ready = False
         self._startup_time: float = 0.0
+        self.vad = None
+        self.noise_reducer = None
+        self.speaker_verifier = None
+        self.asr = None
+        self.llm = None
 
     async def startup(self) -> None:
         """
@@ -72,12 +77,13 @@ class SpeechEngine:
         logger.info("[2/6] Loading Silero VAD (CPU)...")
         try:
             from backend.speech.vad.silero_vad import SileroVAD
-            vad = SileroVAD(threshold=speech_cfg.VAD_THRESHOLD)
+            self.vad = SileroVAD(threshold=speech_cfg.VAD_THRESHOLD)
             dummy_frame = bytes(int(16000 * 0.03) * 2)  # 30ms silence
-            vad.is_speech(dummy_frame)
+            self.vad.is_speech(dummy_frame)
             logger.info("      Silero VAD loaded ✓")
         except Exception as e:
             logger.warning(f"      Silero VAD failed: {e} (will use amplitude fallback)")
+            self.vad = None
 
         # ── 3. Preload DeepFilterNet (CPU) ────────────────────────────────────
         if speech_cfg.NOISE_REDUCTION_ENABLED:
@@ -85,12 +91,13 @@ class SpeechEngine:
             try:
                 from backend.speech.noise.deepfilter import DeepFilterNetSuppressor
                 import numpy as np
-                df = DeepFilterNetSuppressor()
+                self.noise_reducer = DeepFilterNetSuppressor()
                 dummy_audio = np.zeros(16000, dtype=np.float32)
-                df.enhance(dummy_audio, 16000)
+                self.noise_reducer.enhance(dummy_audio, 16000)
                 logger.info("      DeepFilterNet3 loaded ✓")
             except Exception as e:
                 logger.warning(f"      DeepFilterNet3 failed: {e} (will use spectral subtraction)")
+                self.noise_reducer = None
         else:
             logger.info("[3/6] Noise reduction disabled — skipping")
 
@@ -99,15 +106,16 @@ class SpeechEngine:
             logger.info("[4/6] Loading ECAPA-TDNN speaker model (GPU)...")
             try:
                 from backend.speech.speaker.ecapa_speaker import ECAPASpeakerVerifier
-                sv = ECAPASpeakerVerifier(
+                self.speaker_verifier = ECAPASpeakerVerifier(
                     model_dir=speech_cfg.SPEAKER_MODEL_DIR,
                     device=speech_cfg.SPEAKER_DEVICE,
                     db_path=speech_cfg.SPEECH_DB_PATH,
                 )
-                sv._load_model()
+                self.speaker_verifier._load_model()
                 logger.info("      ECAPA-TDNN loaded ✓")
             except Exception as e:
                 logger.warning(f"      ECAPA-TDNN failed: {e} (speaker verification disabled)")
+                self.speaker_verifier = None
         else:
             logger.info("[4/6] Speaker verification disabled — skipping")
 
@@ -116,31 +124,33 @@ class SpeechEngine:
         try:
             if speech_cfg.ASR_ENGINE == "qwen":
                 from backend.speech.asr.qwen_engine import QwenEngine
-                asr = QwenEngine()
+                self.asr = QwenEngine()
             else:
                 from backend.speech.asr.whisper_engine import WhisperEngine
-                asr = WhisperEngine()
+                self.asr = WhisperEngine()
 
             if speech_cfg.GPU_WARMUP_ENABLED:
                 logger.info("      Running GPU warmup pass...")
-                await asr.warmup()
+                await self.asr.warmup()
             else:
-                asr._load_model()
+                self.asr._load_model()
 
             logger.info(f"      {speech_cfg.ASR_ENGINE} engine loaded ✓")
         except Exception as e:
             logger.error(f"      ASR engine failed to load: {e}")
+            self.asr = None
 
         # ── 6. Preload LLM corrector ──────────────────────────────────────────
         if speech_cfg.LOCAL_LLM_ENABLED:
             logger.info("[6/6] Loading LLM medical corrector (Qwen2.5-3B)...")
             try:
                 from backend.speech.postprocess.medical_corrector import LLMCorrectionEngine
-                llm = LLMCorrectionEngine()
-                llm._load()
+                self.llm = LLMCorrectionEngine()
+                self.llm._load()
                 logger.info("      LLM corrector loaded ✓")
             except Exception as e:
                 logger.warning(f"      LLM corrector failed: {e} (will use rule-based)")
+                self.llm = None
         else:
             logger.info("[6/6] LLM disabled — using rule-based corrector")
 
@@ -163,6 +173,11 @@ class SpeechEngine:
         """Clean shutdown — release GPU resources."""
         logger.info("Speech Engine shutting down...")
         self._ready = False
+        self.vad = None
+        self.noise_reducer = None
+        self.speaker_verifier = None
+        self.asr = None
+        self.llm = None
 
     @property
     def is_ready(self) -> bool:

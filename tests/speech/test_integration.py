@@ -192,3 +192,16 @@ class TestStabilizerAndAdaptiveBuffer:
         hint = pcm.build_patient_prompt_hint("P-999")
         assert "Metformin" in hint
         assert "Diabetes" in hint
+
+
+class TestSpeechEngineAttributes:
+    def test_speech_engine_has_model_attributes(self):
+        from backend.speech.engine import SpeechEngine
+        engine = SpeechEngine.get()
+        assert hasattr(engine, "asr")
+        assert hasattr(engine, "vad")
+        assert hasattr(engine, "noise_reducer")
+        assert hasattr(engine, "speaker_verifier")
+        assert hasattr(engine, "llm")
+        assert hasattr(engine, "is_ready")
+
