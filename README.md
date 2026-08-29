@@ -9,6 +9,7 @@
 - [What This System Does](#-what-this-system-does)
 - [System Interface & Workflow](#-system-interface--patient-workflow)
 - [Architecture Overview](#-architecture-overview)
+- [Hierarchical Agent Architecture & Orchestration](#-hierarchical-agent-architecture--orchestration)
 - [Core Security: Patient Data Isolation](#-core-principle--patient-data-isolation)
 - [Directory Structure](#-directory-structure)
 - [Tech Stack](#-tech-stack)
@@ -103,7 +104,7 @@ Print-ready PDF with doctor credentials, patient demographics, QR-code validatio
 |  |  Tools: search_patient_history  get_patient_profile      |    |
 |  |  check_drug_allergy  get_recent_prescriptions            |    |
 |  |  get_visit_timeline  general_medical_knowledge           |    |
-|  +----------------------------------------------------------+    |
+|  |  +----------------------------------------------------------+    |
 +---------------------------+--------------------------------------+
                             |
 +---------------------------v--------------------------------------+
@@ -119,6 +120,162 @@ Print-ready PDF with doctor credentials, patient demographics, QR-code validatio
 |  AES-256 encrypted PHI    |   Patient-isolated collections      |
 +------------------------------------------------------------------+
 ```
+
+---
+
+## 🤖 Hierarchical Agent Architecture & Orchestration
+
+MetroVoice AI utilizes a **hierarchical, multi-agent orchestration pattern** to partition responsibilities between high-speed signal processing, deterministic medical verification, structured clinical scribing, and safety-bounded clinical reasoning.
+
+### 📐 Hierarchical Agent Flow Diagram
+
+```mermaid
+graph TD
+    %% Client Tier
+    subgraph UI ["Client Layer (Next.js 14 Web Portal)"]
+        DoctorUI["Doctor Consultation Workspace"]
+        CaptionsUI["Live Caption & Dictation Stream"]
+        AgentUI["Clinical Agent Interactive Sidebar"]
+    end
+
+    %% Tier 1: Master Orchestrator
+    subgraph MasterTier ["Tier 1: Master Session & Audio Orchestrator"]
+        Gateway["FastAPI Gateway & Audio Pipeline Orchestrator"]
+        SessionMgr["Session Context & State Manager (10-Turn Window)"]
+        WakeWordRouter{"Intent & Wake Word Router"}
+    end
+
+    %% Tier 2: Specialized Domain Agents
+    subgraph AgentTier ["Tier 2: Specialized Domain Agents"]
+        direction TB
+        SpeechAgent["Speech & Speaker Agent<br/>(VAD + Noise + ECAPA + Whisper + LLM Corrector)"]
+        ScribeAgent["AI Medical Scribe Agent<br/>(Continuous SOAP & Vitals Extractor)"]
+        ClinicalAgent["AI Clinical Reasoning Agent<br/>(Gemini/OpenAI Native Tool-Calling Loop)"]
+        RxAgent["Prescription & Safety Agent<br/>(Rx Parser + RapidFuzz Formulary Matcher)"]
+        OCRAgent["Multimodal Document Agent<br/>(Gemini Vision / PaddleOCR / EasyOCR Pipeline)"]
+    end
+
+    %% Tier 3: Deterministic Sub-Agent Tools & Worker Services
+    subgraph ToolTier ["Tier 3: Deterministic Sub-Agent Tools & Storage"]
+        ChromaRAG["ChromaDB Patient-Isolated Vector DB<br/>(patient_{uuid}_collection)"]
+        EncryptedDB["Encrypted PostgreSQL (AES-256 Fernet)<br/>(Patients, Visits, Prescriptions, Timeline)"]
+        SafetyChecker["Drug-Allergy Cross-Reactivity Validator"]
+        PDFGenerator["ReportLab PDF & QR Code Engine"]
+        AuditService["Audit Trail & API Key Controller"]
+    end
+
+    %% Interactions & Data Flow
+    UI -->|Raw Audio Stream / REST / SSE| Gateway
+    Gateway --> SessionMgr
+    SessionMgr --> WakeWordRouter
+
+    %% Speech Pipeline
+    WakeWordRouter -->|"Live Mic Audio"| SpeechAgent
+    SpeechAgent -->|"Verified Clinical Transcript"| CaptionsUI
+    SpeechAgent -->|"Live Consultation Stream"| ScribeAgent
+
+    %% Scribe Flow
+    ScribeAgent -->|"Auto-Generated SOAP + Vitals"| DoctorUI
+    ScribeAgent -->|"Persist Visit Notes"| EncryptedDB
+
+    %% Prescription Flow
+    WakeWordRouter -->|"'generate prescription' Trigger"| RxAgent
+    RxAgent -->|"Verify Drug Safety & Allergy"| SafetyChecker
+    SafetyChecker -->|"Query Patient Allergies"| EncryptedDB
+    RxAgent -->|"Build Signed PDF"| PDFGenerator
+    PDFGenerator -->|"QR Prescription Preview"| DoctorUI
+
+    %% Clinical Agent Multi-Turn Loop
+    AgentUI -->|"Doctor Question / Chat Query"| ClinicalAgent
+    ClinicalAgent -->|"1. search_patient_history"| ChromaRAG
+    ClinicalAgent -->|"2. get_patient_profile / timeline"| EncryptedDB
+    ClinicalAgent -->|"3. check_drug_allergy"| SafetyChecker
+    ClinicalAgent -->|"Log Execution Step & Tokens"| AuditService
+    ClinicalAgent -->|"SSE Stream (Thought -> Tool -> Answer)"| AgentUI
+
+    %% OCR Flow
+    UI -->|"Upload Medical Record / ID"| OCRAgent
+    OCRAgent -->|"Extract & Detect Discrepancies"| EncryptedDB
+    OCRAgent -->|"Embed & Index Chunks"| ChromaRAG
+
+    %% Styling
+    classDef client fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef orchestrator fill:#0f172a,stroke:#818cf8,stroke-width:2px,color:#f8fafc;
+    classDef domainAgent fill:#1e1b4b,stroke:#a855f7,stroke-width:2px,color:#f8fafc;
+    classDef tools fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#f8fafc;
+
+    class UI,DoctorUI,CaptionsUI,AgentUI client;
+    class MasterTier,Gateway,SessionMgr,WakeWordRouter orchestrator;
+    class AgentTier,SpeechAgent,ScribeAgent,ClinicalAgent,RxAgent,OCRAgent domainAgent;
+    class ToolTier,ChromaRAG,EncryptedDB,SafetyChecker,PDFGenerator,AuditService tools;
+```
+
+---
+
+### 🧩 The Three-Tier Agent Hierarchy
+
+#### 1. Tier 1: Master Session & Intent Orchestrator
+- **Entry Point:** [`FastAPI Lifespan`](file:///backend/app/main.py) and [`AudioPipeline`](file:///backend/speech/stream/audio_pipeline.py).
+- **Responsibilities:**
+  - Manages active WebSocket and SSE connections for real-time bidirectional streaming.
+  - Maintains conversation turn memory (10-turn rolling history via [`context_manager.py`](file:///backend/speech/asr/context_manager.py)).
+  - Routes inbound events to the appropriate specialized agents based on wake-word triggers (*"hello doctor"*, *"begin consultation"*, *"generate prescription"*).
+
+#### 2. Tier 2: Specialized Domain Agents
+- **Speech Processing & Speaker Verification Agent ([`engine.py`](file:///backend/speech/engine.py)):**
+  - High-throughput audio pipeline executing Silero VAD (voice activity detection), DeepFilterNet3 (noise reduction), ECAPA-TDNN (doctor biometric speaker verification), Faster-Whisper `large-v3`, and Qwen2.5/Medical LLM post-processing.
+- **AI Clinical Reasoning Agent ([`ClinicalAgent`](file:///backend/app/services/agent.py)):**
+  - Autonomous multi-turn agent operating over native Gemini function calling / OpenAI tool-calling. Orchestrates document retrieval, timeline synthesis, and clinical safety checks with strict iteration and loop limits.
+- **AI Medical Scribe Agent ([`ScribeService`](file:///backend/app/services/scribe.py)):**
+  - Continuously processes raw conversation transcripts to extract structured SOAP notes (Subjective, Objective, Assessment, Plan), parsed vital signs (BP, HR, Temp, SpO2), and clinical review flags.
+- **Prescription & Safety Agent ([`PrescriptionService`](file:///backend/app/services/prescription.py)):**
+  - Parses voice or typed prescription commands, matches medications against a 4,000+ item formulary with RapidFuzz, executes cross-allergy checks, and builds A4 PDF documents with encrypted QR verification.
+- **Multimodal Document & OCR Ingestion Agent ([`OCRService`](file:///backend/app/services/ocr.py)):**
+  - Implements a 3-tier cascade (`Gemini 1.5 Flash Vision` -> `PaddleOCR` -> `EasyOCR`) to digitize patient records, flag demographic profile discrepancies, and chunk data for vector indexing.
+
+#### 3. Tier 3: Deterministic Sub-Agent Tools & Workers
+- **Vector Memory Worker ([`RAGService`](file:///backend/app/services/rag.py)):** Scopes all semantic embedding searches strictly to `patient_{patient_id}_collection` in ChromaDB.
+- **Security & Cryptography Worker ([`encryption.py`](file:///backend/app/core/encryption.py)):** Encrypts and decrypts PHI fields using AES-256 (Fernet) at rest.
+- **Drug Safety & Formulary Tool:** Deterministic cross-reactivity matrix for medicine allergies and RapidFuzz scoring for exact dosage/medicine matching.
+- **Audit & Compliance Worker:** Records detailed step traces, tools used, and response digests to the `AuditLog` table.
+
+---
+
+### 🔄 Multi-Agent Orchestration Lifecycle
+
+```
+[Doctor Audio / User Input]
+             │
+             ▼
+    ┌──────────────────┐      Wake Word / Intent
+    │ Speech Pipeline  ├──────────────────────────────┐
+    │  Orchestrator    │                              │
+    └────────┬─────────┘                              │
+             │ Real-time text                         │
+             ▼                                        ▼
+    ┌──────────────────┐                   ┌────────────────────┐
+    │ AI Medical Scribe│                   │ Prescription Agent │
+    │ (SOAP & Vitals)  │                   │ (Rx Match & Safety)│
+    └────────┬─────────┘                   └──────────┬─────────┘
+             │                                        │
+             ▼                                        ▼
+    ┌───────────────────────────────────────────────────────────┐
+    │          Clinical Reasoning Agent (ClinicalAgent)         │
+    │  - Evaluates Doctor Query via Native Function Calling     │
+    │  - Binds Server-Side patient_id Context (Anti-Injection)  │
+    │  - Tool Loop: Thought ➔ Tool Call ➔ Observation ➔ Answer  │
+    │  - Enforces MAX_CALLS_PER_TOOL=2, TIMEOUT_SECS=28         │
+    │  - Streams SSE Events (thinking, tool_call, chunk, done)  │
+    └─────────────────────────────┬─────────────────────────────┘
+                                  │
+                                  ▼
+               [Encrypted DB / Chroma RAG / PDF Output]
+```
+
+#### Orchestration Highlights
+1. **Server-Enforced Tool Binding:** The LLM never receives `patient_id` as a controllable argument; the orchestrator injects verified context at execution time to guarantee patient data isolation.
+2. **Loop & Runaway Prevention:** Each tool invocation is throttled to `MAX_CALLS_PER_TOOL = 2` with a global budget of `MAX_ITERATIONS = 6` and a wall-clock timeout of `28 seconds`.
+3. **Transparent Execution Stream:** The frontend receives live Server-Sent Events (SSE) detailing exact agent actions (`thinking` ➔ `tool_call` ➔ `observation` ➔ `final_answer_chunk` ➔ `done`), providing doctors with full clinical transparency.
 
 ---
 
